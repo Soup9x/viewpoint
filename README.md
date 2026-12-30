@@ -95,6 +95,7 @@ config system dns-database
         set domain "example.com"
         set type primary
         set view shadow
+        set ttl 300
         set authoritative disable
         config dns-entry
             edit 1
@@ -123,6 +124,8 @@ Good to know:
 - The name appears in public certificate lists. Your server's address doesn't.
 - If the FortiGate inspects encrypted traffic, exempt `acme-v02.api.letsencrypt.org` and `api.cloudflare.com` for this server.
 - If one phone can't open the name, turn off Private DNS, iCloud Private Relay or a VPN on it. Those skip the FortiGate.
+- If only some devices can't open it, add any TXT record for the name itself, such as `viewpoint.example.com` with the value `internal`, at your public DNS company. The FortiGate may pass lookups it has no answer for, such as IPv6, to public DNS, and a few devices give up if that says the name doesn't exist.
+- If the certificate ever runs out, open Viewpoint by its IP address and renew it in **Setup**.
 
 ### Reach it from outside (optional)
 
