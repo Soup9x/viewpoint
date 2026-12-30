@@ -16,22 +16,28 @@ const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"'
 const decode = (s: string) => s.replace(/&(amp|lt|gt|quot|apos);/g, (_, e: string) => ENTITIES[e]!);
 const element = (xml: string, tag: string) => new RegExp(`<${tag}(?:\\s[^>]*)?>([^<]*)</${tag}>`).exec(xml)?.[1]?.trim();
 
-export async function findBluos(address: string): Promise<FoundSpeaker[]> {
+/** Facts about this one player: its name, volume and mute. */
+async function player(address: string): Promise<(name: string) => string | undefined> {
   const root = /<SyncStatus\s[^>]*>/.exec(await ask(address, '/SyncStatus'))?.[0];
   if (!root) throw new Error('Not a BluOS player');
-  return [{ ref: '', name: decode(/\sname="([^"]*)"/.exec(root)?.[1] ?? 'BluOS player') }];
+  return (name) => new RegExp(`\\s${name}="([^"]*)"`).exec(root)?.[1];
+}
+
+export async function findBluos(address: string): Promise<FoundSpeaker[]> {
+  return [{ ref: '', name: decode((await player(address))('name') ?? 'BluOS player') }];
 }
 
 export function bluosDriver(address: string): AudioDriver {
   return {
     async read() {
-      const xml = await ask(address, '/Status');
-      const volume = Number(element(xml, 'volume') ?? NaN);
-      const state = element(xml, 'state');
+      // A grouped player's /Status repeats the main player's, volume included, so volume comes from /SyncStatus.
+      const [own, status] = await Promise.all([player(address), ask(address, '/Status')]);
+      const volume = Number(own('volume') ?? NaN);
+      const state = element(status, 'state');
       if (Number.isNaN(volume) || !state) throw new Error('Unexpected BluOS status');
       return {
         volume: volume < 0 ? null : volume,
-        muted: element(xml, 'mute') === '1',
+        muted: own('mute') === '1',
         playing: ['play', 'stream', 'connecting'].includes(state),
       };
     },

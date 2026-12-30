@@ -6,12 +6,13 @@ See your whole bar from above, tap a TV, and turn it on or off or switch its inp
 ![Overhead view of a bar with three TVs selected and power and input buttons beside it](docs/images/overhead.png)
 
 > [!NOTE]
-> **This is a development trial.** The TVs are simulated, so it's safe to press anything. It can't control real equipment yet.
+> **This is a development trial.** The TVs are simulated. Speakers you add on the **Sound** page are real, but that hasn't been tested on real speakers yet.
 
 ## What it does
 
 - **Shows your bar from above.** Draw the rooms, bar counter, tables and doors, then put each TV where it really hangs.
 - **Controls one TV or all of them.** Tap a few TVs, a room name or **Select all**, then pick power or an input. **Undo** takes back your last change.
+- **Turns the sound up and down.** Set the volume, mute, or pause the music for each set of speakers.
 - **Saves your favorites.** Presets set many TVs in one tap, such as opening or closing.
 - **Gives everyone the right access.** You decide what each role can do, and the activity log shows who changed what.
 - **Works on what you have.** Use a phone, tablet or computer. Nothing to install on them.
@@ -47,6 +48,24 @@ When it finishes, it shows a web address and a setup code.
 
 > [!IMPORTANT]
 > Sign-ins aren't encrypted yet. Keep Viewpoint on your own network, never open its port to the internet, and don't reuse a password you care about.
+
+### Add your speakers
+
+Open **Sound** and choose **Add speakers**.
+
+| System | How it connects | What you need |
+| --- | --- | --- |
+| Bluesound and other BluOS players | Your own network | The player's network address |
+| Denon and Marantz with HEOS | Your own network | The address of any one HEOS speaker. It lists the rest. |
+| Sonos | Sonos's cloud, so it needs the internet | A free developer key and an https redirect address, entered once |
+| UniFi Play | Not available | Ubiquiti has no official way for other apps to control it. See [why, and a workaround](docs/plan.md#sound). |
+
+- Viewpoint contacts only the speakers you add. The demo's speakers are pretend.
+- Reserve each speaker's address in your router so it doesn't change.
+- Changes made in the maker's own app show up within 15 to 30 seconds, or about a minute for Sonos.
+- Play picks up whatever was on last. Choose the music in the maker's app.
+- **Undo** and presets cover TVs only, not sound.
+- Roles need **Change volume and music**. Roles you made before this was added don't have it, so turn it on under **People**.
 
 ### Good to know about the installer
 
@@ -101,6 +120,7 @@ Put it behind HTTPS before real staff use it over Wi-Fi. That is part of phase 2
 - `src/shared`: types and permissions used by both sides
 - `src/server/engine.ts`: checks every command, sends it, tracks what each device reports, and handles undo and presets
 - `src/server/devices.ts`: the small interface each device driver implements, and the simulator behind it today
+- `src/server/audio`: speakers. `engine.ts` checks and queues commands, with one driver file per maker
 - `src/server/auth.ts`: passwords, PINs, sessions, roles
 - `src/server/app.ts`: the web API and the live update stream
 - `src/web`: the React app

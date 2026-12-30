@@ -344,3 +344,4 @@ span.fixture { pointer-events: none; }
 .volume .icon-button { font-size: 1.5rem; }
 .volume output { width: 2.5em; text-align: right; font-variant-numeric: tabular-nums; }
 .with-status { display: flex; align-items: center; gap: 6px; }
+@media (max-width: 719px) { .volume { flex-basis: 100%; } .zone-controls > button { flex: 1; } }

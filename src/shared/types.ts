@@ -208,11 +208,11 @@ export interface Role {
 export const ROLE_TEMPLATES: Role[] = [
   {
     id: 'manager', name: 'Manager', rank: 50, areaScoped: false,
-    permissions: ['screens.change', 'screens.power', 'group.control', 'presets.use', 'presets.edit', 'log.view', 'users.manage'],
+    permissions: ['screens.change', 'screens.power', 'group.control', 'presets.use', 'presets.edit', 'audio.control', 'log.view', 'users.manage'],
   },
   {
     id: 'shift-lead', name: 'Shift lead', rank: 30, areaScoped: false,
-    permissions: ['screens.change', 'screens.power', 'group.control', 'presets.use'],
+    permissions: ['screens.change', 'screens.power', 'group.control', 'presets.use', 'audio.control'],
   },
   { id: 'staff', name: 'Staff', rank: 10, areaScoped: true, permissions: ['screens.change'] },
 ];
