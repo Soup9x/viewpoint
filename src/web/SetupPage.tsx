@@ -375,13 +375,13 @@ function ConnectOne({ tvId, name, link, onChange }: { tvId: string; name: string
       </div>
       {link && !link.canWake && <p className="muted">Viewpoint couldn’t find this TV’s hardware address, so it may not be able to turn it on.</p>}
       {open && (
-        <>
+        <div style={{ display: 'grid', gap: 10 }}>
+          <Field label="Kind of TV">
+            <select value={protocol} disabled={busy} onChange={(e) => { setProtocol(e.target.value as LinkProtocol); setCode(''); }}>
+              {(Object.keys(LINK_PROTOCOLS) as LinkProtocol[]).map((p) => <option key={p} value={p}>{LINK_PROTOCOLS[p]}</option>)}
+            </select>
+          </Field>
           <div className="row">
-            <Field label="Kind of TV">
-              <select value={protocol} disabled={busy} onChange={(e) => { setProtocol(e.target.value as LinkProtocol); setCode(''); }}>
-                {(Object.keys(LINK_PROTOCOLS) as LinkProtocol[]).map((p) => <option key={p} value={p}>{LINK_PROTOCOLS[p]}</option>)}
-              </select>
-            </Field>
             <Field label="Address on the network"><input value={host} disabled={busy} placeholder="192.168.1.50" inputMode="decimal" autoComplete="off" onChange={(e) => setHost(e.target.value)} onKeyDown={onKeyDown} /></Field>
             {prepare.code && <Field label={prepare.code}><input type="password" value={code} disabled={busy} autoComplete="off" onChange={(e) => setCode(e.target.value)} onKeyDown={onKeyDown} /></Field>}
           </div>
@@ -391,7 +391,7 @@ function ConnectOne({ tvId, name, link, onChange }: { tvId: string; name: string
             <button type="button" disabled={busy || !host.trim()} onClick={() => void connect()}>Connect</button>
             <button type="button" disabled={busy} onClick={() => setOpen(false)}>Cancel</button>
           </div>
-        </>
+        </div>
       )}
       {note}
     </div>

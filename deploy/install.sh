@@ -27,6 +27,7 @@ while [ $# -gt 0 ]; do
 done
 if [ -n "$port" ]; then
   [[ $port =~ ^[1-9][0-9]{0,4}$ ]] && [ "$port" -le 65535 ] || die "$port is not a valid port."
+  [ "$port" -ge 1024 ] || die 'ports below 1024 are not supported. Pick a higher one.'
 fi
 
 command -v docker >/dev/null || die 'Docker is not installed on this machine.'
@@ -79,6 +80,7 @@ if [ -n "$port" ]; then
   if in_use "$port"; then die "port $port is already used by something else. Pick another with --port."; fi
 elif [ -n "$current" ]; then
   port=$current
+  [ "$port" -ge 1024 ] || die "Viewpoint is using port $port, but ports below 1024 are no longer supported. Run this again with --port 8080."
 else
   for p in $(seq 8080 8099); do
     if ! in_use "$p"; then port=$p; break; fi
@@ -98,10 +100,11 @@ if ! d build -t "$IMAGE" - <"$work/app.tar.gz" >"$work/build.log" 2>&1; then
 fi
 
 tz=$(timedatectl show -p Timezone --value 2>/dev/null || cat /etc/timezone 2>/dev/null || true)
+# Shares the server's own network. Waking a sleeping TV is a broadcast, which can't leave Docker's private one.
 start() {
   d run -d --name "$NAME" --init --restart unless-stopped \
     --label com.havron.viewpoint=1 --label "com.havron.viewpoint.port=$port" \
-    -p "$port:8080" -v "$VOLUME:/data" -e "TZ=${tz:-UTC}" \
+    --network host -e "PORT=$port" -v "$VOLUME:/data" -e "TZ=${tz:-UTC}" \
     --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges \
     --log-opt max-size=10m --log-opt max-file=3 \
     "$IMAGE" >/dev/null
@@ -109,7 +112,7 @@ start() {
 healthy() {
   local i
   for i in $(seq 1 30); do
-    if d exec "$NAME" node -e "fetch('http://127.0.0.1:8080/api/session').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))" >/dev/null 2>&1; then return 0; fi
+    if d exec "$NAME" node -e "fetch('http://127.0.0.1:' + process.env.PORT + '/api/session').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))" >/dev/null 2>&1; then return 0; fi
     sleep 1
   done
   return 1
@@ -169,7 +172,11 @@ echo
 echo "  Open:        http://${ip:-this-server}:$port"
 if [ -n "$code" ]; then echo "  Setup code:  $code"; fi
 echo
-echo 'It starts again by itself when the server restarts. All TVs are still simulated.'
+if grep -qs '^ENABLED=yes' /etc/ufw/ufw.conf; then
+  echo "This server's firewall is on. If other devices can't open the address, run: sudo ufw allow $port/tcp"
+  echo
+fi
+echo 'It starts again by itself when the server restarts. Every TV is simulated until you connect a real one in Setup.'
 echo 'Sign-ins are not encrypted yet, so keep this port on your own network, never open to the internet.'
 exit 0
 #__APP__
