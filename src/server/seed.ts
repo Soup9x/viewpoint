@@ -5,8 +5,8 @@ import { setSetting, tx, type Db } from './db.ts';
 type Tv = [name: string, brand: Brand, control: 'network' | 'ir'];
 
 /**
- * A made-up bar with 20 TVs: 16 on their own and 4 sharing one feed, like the
- * real one. Names, positions, brands and sources are placeholders.
+ * A made-up bar with 20 TVs: 16 on their own and 4 sharing one feed.
+ * Names, positions, brands and sources are placeholders.
  */
 export function seedSite(db: Db) {
   const areas: [string, string, number, number, number, number][] = [

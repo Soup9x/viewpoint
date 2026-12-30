@@ -5,3 +5,7 @@ test-results/
 playwright-report/
 *.log
 viewpoint-install.sh
+.env*
+*.db
+.claude/settings.local.json
+CLAUDE.local.md

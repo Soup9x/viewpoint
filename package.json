@@ -1,6 +1,6 @@
 {
   "name": "viewpoint",
-  "version": "0.1.0",
+  "version": "0.1.0-dev",
   "private": true,
   "description": "One screen to run every TV in the building.",
   "type": "module",

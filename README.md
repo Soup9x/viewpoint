@@ -2,7 +2,9 @@
 
 One screen to run every TV in the building: power, source and channel, from a phone, tablet or computer.
 
-**This is phase 1.** Every TV, box, channel and game is simulated. Nothing here can reach real equipment yet.
+**This is a development trial.** Every TV and box is simulated, and nothing here can reach real equipment yet. Don't run a business on it.
+
+Contributing, or pointing a coding agent at this? Start with [CLAUDE.md](CLAUDE.md), then [the plan and open work](docs/plan.md).
 
 ## Try it
 
