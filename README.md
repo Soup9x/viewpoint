@@ -90,6 +90,19 @@ curl -k https://localhost:8080/api/certificate -o viewpoint.crt
 
 Putting [Cloudflare Access](https://developers.cloudflare.com/cloudflare-one/access-controls/) in front adds another sign-in before anyone reaches Viewpoint. We recommend it.
 
+### Check on the server
+
+Admins get a separate **server console** for the technical side: how busy the server is, whether TVs are answering, errors, logs, the installed version and backups.
+
+<img src="docs/images/console-overview.png" width="720" alt="Server console with a warning about one TV, server usage charts and disk space">
+
+Open Viewpoint on a computer, choose your name, then **Server console**. Or add `/console` to the address.
+
+- **Admins only.** Everyone else is refused by the server, whatever permissions their role has. It needs a password sign-in, not a PIN.
+- **Not in the phone app.** Phones have no link to it and are sent back to the TVs.
+- **Updates:** it can ask GitHub whether there's a newer version, only when you press the button. Installing one still happens on the server.
+- **Logs** are kept in the data folder, at most about 4 MB, with passwords, codes and keys taken out. Look through a downloaded log before you share it, because it can still name TVs and network addresses.
+
 ### Good to know about the installer
 
 - It uses port 8080, or the next free one up to 8099. Choose your own with `--port 9000`.
@@ -148,7 +161,8 @@ Certificates and the key that protects two-step secrets are in `data/keys`. Back
 - `src/server/two-step.ts`: authenticator codes, recovery codes and who must use them
 - `src/server/tls.ts`: the certificates, and sending plain connections to HTTPS
 - `src/server/app.ts`: the web API and the live update stream
-- `src/web`: the React app
+- `src/server/console.ts`, `monitor.ts` and `server-log.ts`: the server console's routes, measurements and log
+- `src/web`: the React app. `src/web/console` is the server console, a separate page that staff never load
 
 Two rules hold everywhere. Viewpoint only sends control commands and never touches video. A device that can't report back is always labelled "Last sent", never shown as confirmed.
 

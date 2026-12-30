@@ -22,6 +22,8 @@
 - The shared group's input is simulated as if its TVs switch it. In reality a switch or matrix in front of them probably does.
 - Channel listings and games are made up.
 - The installer was tested on a real Docker daemon, not yet on an Ubuntu Server machine.
+- The server console's charts start over when Viewpoint restarts. Its log doesn't.
+- The server console turns phones away by what the browser says it is, so "desktop site" on a phone gets past that. The admin check still applies.
 - Screens were tested in Chromium at phone, tablet and computer sizes, not on real phones or iPads.
 
 ## Reaching it from outside
@@ -32,6 +34,7 @@ Viewpoint is never opened to the internet directly. A Cloudflare tunnel is an op
 
 - Sign-in, PIN lockout, sessions and role checks: `src/server/auth.ts`, `src/server/app.ts`
 - Two-step sign-in: `src/server/two-step.ts`
+- Server console access, and what `redact` takes out of the log: `src/server/console.ts`, `src/server/server-log.ts`
 - Certificates, written out byte by byte: `src/server/tls.ts`
 - Undo, presets, queueing and polling when two people act at once: `src/server/engine.ts`
 - Update and rollback: `deploy/install.sh`

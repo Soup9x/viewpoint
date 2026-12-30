@@ -8,7 +8,9 @@ import { Auth, seedRoles } from './auth.ts';
 import { openDb } from './db.ts';
 import { Simulator } from './devices.ts';
 import { Engine } from './engine.ts';
+import { Monitor } from './monitor.ts';
 import { DEMO_PASSWORD, DEMO_PIN, seedDemo, seedSite } from './seed.ts';
+import { ServerLog } from './server-log.ts';
 import { loadCertificates, secureFront } from './tls.ts';
 import { openVault } from './vault.ts';
 
@@ -23,6 +25,11 @@ const { values: args } = parseArgs({
     port: { type: 'string', default: process.env.PORT ?? '8080' },
   },
 });
+
+// The demo forgets everything, so its log does too.
+const dataDir = args.demo ? undefined : dirname(process.env.VIEWPOINT_DB ?? 'data/viewpoint.db');
+const serverLog = new ServerLog(dataDir && join(dataDir, 'logs'));
+serverLog.capture();
 
 const dbFile = args.demo ? ':memory:' : (process.env.VIEWPOINT_DB ?? 'data/viewpoint.db');
 const db = openDb(dbFile);
@@ -43,9 +50,13 @@ const certificates = () =>
 const tls = encrypted ? certificates() : undefined;
 
 const engine = new Engine(db, new Simulator(), { channels: args.channels });
+const monitor = new Monitor({ engine, log: serverLog, ...(dataDir && { dataDir, dbFile }) });
+serverLog.started(monitor.build.version);
 const { app, auth, setupCode } = await buildApp({
   db,
   engine,
+  serverLog,
+  monitor,
   demo: args.demo,
   webRoot: fileURLToPath(new URL('../../dist', import.meta.url)),
   behindHttps,
@@ -112,6 +123,7 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
     await app.close();
     await engine.idle();
     db.close();
+    serverLog.stopped();
     process.exit(0);
   });
 }

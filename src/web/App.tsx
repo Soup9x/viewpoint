@@ -167,6 +167,7 @@ function Account({ me, fingerprint, notify }: { me: Me; fingerprint: string | nu
       <button type="button" onClick={() => setOpen('pin')}>{me.hasPin ? 'Change PIN' : 'Set a PIN'}</button>
       <button type="button" onClick={() => setOpen('two-step')}>{me.twoStep ? 'Two-step sign-in: on' : 'Turn on two-step sign-in'}</button>
       {fingerprint && <button type="button" onClick={() => setOpen('trust')}>Trust this device</button>}
+      {me.roleId === 'admin' && matchMedia('(min-width: 1024px)').matches && <a href="/console">Server console</a>}
     </div>
   );
 }

@@ -1,0 +1,91 @@
+/* The server console. Colors and controls come from ../styles.css. */
+:root { --warn: #ffc65c; --good: #7fe0b0; }
+.console { min-height: 100dvh; display: grid; grid-template-columns: 232px minmax(0, 1fr); }
+.console > aside { position: sticky; top: 0; height: 100dvh; display: flex; flex-direction: column; gap: 24px; padding: 20px 16px; background: var(--panel); }
+.console .brand { margin: 0; line-height: 1.1; }
+.console .brand small { display: block; margin-top: 3px; font: 500 0.8125rem 'Inter Variable', sans-serif; color: var(--muted); }
+.console nav { display: grid; gap: 4px; }
+.console nav a { display: flex; align-items: center; justify-content: space-between; min-height: 44px; padding: 0 12px; border-radius: var(--radius); color: var(--muted); text-decoration: none; font-weight: 600; }
+.console nav a:hover { color: var(--text); }
+.console nav a[aria-current] { color: var(--text); background: var(--raised); box-shadow: inset 3px 0 0 var(--orange); }
+.count { min-width: 24px; padding: 1px 7px; border-radius: 12px; background: var(--bad); color: var(--charcoal); font-size: 0.8125rem; text-align: center; }
+.aside-foot { margin-top: auto; display: grid; gap: 8px; font-size: 0.875rem; }
+.console > main { width: 100%; max-width: 1240px; padding: 24px 32px 48px; display: grid; gap: 20px; align-content: start; }
+.button { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 0 16px; border: 1px solid var(--edge); border-radius: var(--radius); background: var(--raised); color: inherit; font-weight: 600; text-decoration: none; }
+.button:hover { background: var(--hover); }
+.button.primary { background: var(--orange); border-color: var(--orange); color: var(--charcoal); }
+
+.panel { min-width: 0; padding: 16px 18px; border-radius: 12px; background: var(--panel); }
+.stack { display: grid; gap: 12px; justify-items: start; }
+.notices { display: grid; gap: 8px; }
+.notice { display: flex; gap: 12px; align-items: flex-start; padding: 12px 16px; border-radius: var(--radius); background: var(--panel); border-left: 4px solid; }
+.notice > span { color: var(--text); }
+.error-level { color: var(--bad); }
+.warning-level { color: var(--warn); }
+.good-level { color: var(--good); }
+.info-level { color: var(--muted); }
+
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; }
+.tiles dt { color: var(--muted); font-weight: 600; font-size: 0.875rem; }
+.tiles dd { margin: 0; font-size: 0.8125rem; }
+.tiles dt + dd { margin: 4px 0; font-size: 1.5rem; font-weight: 650; }
+meter { display: block; width: 100%; height: 8px; margin: 4px 0 6px; border: 0; border-radius: 4px; background: #4a3527; }
+meter::-webkit-meter-inner-element { display: block; }
+meter::-webkit-meter-bar { height: 8px; border: 0; border-radius: 4px; background: #4a3527; }
+meter::-webkit-meter-optimum-value { border-radius: 4px; background: var(--orange); }
+meter::-webkit-meter-suboptimum-value { border-radius: 4px; background: var(--warn); }
+meter::-webkit-meter-even-less-good-value { border-radius: 4px; background: var(--bad); }
+meter::-moz-meter-bar { border-radius: 4px; background: var(--orange); }
+
+.console .page-head h2 { margin-right: auto; }
+.console .segmented button { min-height: 38px; padding: 0 14px; white-space: nowrap; }
+.console .segmented { background: var(--panel); }
+.charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; }
+.stale { opacity: 0.5; }
+.chart header { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.chart-value { white-space: nowrap; }
+.chart-value b { font-size: 1.125rem; font-variant-numeric: tabular-nums; }
+.chart-note { font-size: 0.8125rem; margin-bottom: 8px; }
+.plot { height: 150px; border-radius: 6px; cursor: crosshair; }
+.plot svg { display: block; }
+.plot text { fill: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.plot .grid { stroke: var(--raised); stroke-width: 1; }
+.plot .cross { stroke: var(--muted); stroke-width: 1; }
+.plot .line { fill: none; stroke: var(--orange); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.plot .wash { fill: var(--orange); opacity: 0.1; }
+.plot .dot { fill: var(--orange); stroke: var(--panel); stroke-width: 2; }
+
+table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+th, td { padding: 8px 16px 8px 0; text-align: left; border-bottom: 1px solid var(--raised); overflow-wrap: anywhere; }
+th { color: var(--muted); font-size: 0.875rem; }
+.table-scroll { max-height: 320px; overflow-y: auto; }
+
+.problems { display: grid; gap: 10px; }
+.problem-head { display: flex; gap: 12px; align-items: baseline; overflow-wrap: anywhere; }
+.level { flex: none; display: inline-flex; align-items: center; gap: 6px; font-weight: 600; font-size: 0.875rem; }
+.level .icon { align-self: center; }
+pre { max-height: 320px; overflow: auto; padding: 12px; border-radius: 8px; background: var(--charcoal); font: 0.8125rem/1.5 ui-monospace, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+.filters { display: flex; flex-wrap: wrap; gap: 12px; }
+.filters .search { flex: 1 1 240px; }
+.lines > li { display: grid; grid-template-columns: 170px 92px minmax(0, 1fr); gap: 12px; padding: 9px 0; border-top: 1px solid var(--raised); align-items: start; }
+.lines time { color: var(--muted); font-variant-numeric: tabular-nums; }
+.lines > li > span:last-child { overflow-wrap: anywhere; }
+.lines summary { min-height: 0; }
+.big-value { font-size: 1.5rem; font-weight: 650; overflow-wrap: anywhere; }
+.check-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.changes { display: grid; width: 100%; }
+.changes li { display: flex; justify-content: space-between; gap: 16px; padding: 8px 0; border-top: 1px solid var(--raised); }
+.changes time { white-space: nowrap; }
+.steps { list-style: decimal; padding-left: 1.4em; display: grid; gap: 8px; }
+code { padding: 2px 6px; border-radius: 5px; background: var(--charcoal); font-size: 0.875rem; }
+
+/* A small window on a computer */
+@media (max-width: 899px) {
+  .console { grid-template-columns: minmax(0, 1fr); align-content: start; }
+  .console > aside { position: static; height: auto; gap: 12px; }
+  .console nav { display: flex; flex-wrap: wrap; }
+  .aside-foot { margin: 0; display: flex; flex-wrap: wrap; align-items: center; }
+  .console > main { padding: 20px 16px 40px; }
+  .lines > li { grid-template-columns: auto 1fr; }
+  .lines > li > :last-child { grid-column: 1 / -1; }
+}
