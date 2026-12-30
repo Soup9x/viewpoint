@@ -1,4 +1,5 @@
 import type { BoxKind, Brand, Control, FixtureKind, PresetItem } from '../shared/types.ts';
+import { ROLE_TEMPLATES } from '../shared/types.ts';
 import { seedRoles, type Auth } from './auth.ts';
 import { setSetting, tx, type Db } from './db.ts';
 
@@ -89,6 +90,8 @@ export const DEMO_PIN = '2468';
 
 export async function seedDemo(db: Db, auth: Auth) {
   seedRoles(db);
+  const addRole = db.prepare('INSERT INTO roles VALUES (?, ?, ?, ?, ?, 0)');
+  for (const r of ROLE_TEMPLATES) addRole.run(r.id, r.name, r.rank, JSON.stringify(r.permissions), r.areaScoped ? 1 : 0);
   setSetting(db, 'siteName', 'Demo bar');
   seedSite(db);
   const addZone = db.prepare('INSERT INTO audio_zones (id, name, kind, area_id, address, ref, sort) VALUES (?, ?, ?, ?, ?, ?, ?)');

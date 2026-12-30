@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ALL_PERMISSIONS, PERMISSIONS, type Permission, type Role, type UserRow } from '../shared/types.ts';
+import { ALL_PERMISSIONS, PERMISSIONS, ROLE_TEMPLATES, type Permission, type Role, type UserRow } from '../shared/types.ts';
 import { api } from './api.ts';
 import { Check, Dialog, Field, useAction, useApp } from './ui.tsx';
 
@@ -19,9 +19,19 @@ export function People() {
   const editsRoles = me.permissions.includes('roles.manage');
   const roleOf = (id: string) => data.roles.find((r) => r.id === id)!;
   const canEdit = (u: UserRow) => editsRoles || roleOf(u.roleId).rank < me.rank;
+  const needsRoles = editsRoles && data.roles.length === 1;
   return (
     <div className="narrow">
-      <div className="page-head"><h1>People</h1><button type="button" className="primary" onClick={() => setUser('new')}>Add a person</button></div>
+      <div className="page-head"><h1>People</h1><button type="button" className={needsRoles ? '' : 'primary'} onClick={() => setUser('new')}>Add a person</button></div>
+      {needsRoles && (
+        <div className="card next-step">
+          <div>
+            <h2>Next, create your roles</h2>
+            <p className="muted">A role decides what someone can do, such as Manager, Shift lead or Staff. Create one, then add people to it.</p>
+          </div>
+          <button type="button" className="primary" onClick={() => setRole('new')}>Create a role</button>
+        </div>
+      )}
       {error && <p className="error">{error}</p>}
       <ul className="cards">
         {data.users.map((u) => {
@@ -67,7 +77,7 @@ function UserForm({ user, roles, onDone, onClose }: { user: UserRow | null; role
   const [form, setForm] = useState({
     name: user?.name ?? '',
     username: user?.username ?? '',
-    roleId: user?.roleId ?? assignable.at(-1)?.id ?? '',
+    roleId: user?.roleId ?? '',
     areaIds: user?.areaIds ?? [],
     grants: user?.grants ?? [],
     denies: user?.denies ?? [],
@@ -97,7 +107,8 @@ function UserForm({ user, roles, onDone, onClose }: { user: UserRow | null; role
         <Field label="Name"><input value={form.name} onChange={(e) => set({ name: e.target.value })} required maxLength={40} autoFocus /></Field>
         <Field label="Username"><input value={form.username} onChange={(e) => set({ username: e.target.value })} required autoCapitalize="none" autoComplete="off" /></Field>
         <Field label="Role">
-          <select value={form.roleId} disabled={self} onChange={(e) => set({ roleId: e.target.value, grants: [], denies: [] })}>
+          <select value={form.roleId} disabled={self} required onChange={(e) => set({ roleId: e.target.value, grants: [], denies: [] })}>
+            <option value="" disabled>Choose a role</option>
             {assignable.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
           </select>
         </Field>
@@ -115,10 +126,10 @@ function UserForm({ user, roles, onDone, onClose }: { user: UserRow | null; role
         <Field label={user?.hasPin ? 'New PIN' : 'PIN for shared tablets'} hint={user?.hasPin ? 'Leave empty to keep the current one.' : 'Optional, 4 to 8 digits.'}>
           <input type="password" inputMode="numeric" autoComplete="off" value={pin} maxLength={8} onChange={(e) => setPin(e.target.value.replace(/\D/g, ''))} />
         </Field>
-        {form.roleId !== 'admin' && (
+        {role && role.id !== 'admin' && (
           <details>
             <summary>Fine-tune this person's permissions{form.grants.length + form.denies.length ? ` (${form.grants.length + form.denies.length} changed)` : ''}</summary>
-            <p className="muted">Starts from the {role?.name} role. Changes here affect only this person.</p>
+            <p className="muted">Starts from the {role.name} role. Changes here affect only this person.</p>
             {ALL_PERMISSIONS.filter((p) => admin || me.permissions.includes(p)).map((p) => <Check key={p} label={PERMISSIONS[p]} checked={has(p)} onChange={(on) => toggle(p, on)} />)}
           </details>
         )}
@@ -143,8 +154,17 @@ function RoleForm({ role, onDone, onClose }: { role: Role | null; onDone: (t: st
   return (
     <Dialog title={role ? `Edit ${role.name}` : 'Add a role'} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); void run(save); }}>
+        {!role && (
+          <fieldset>
+            <legend>Start from</legend>
+            <div className="templates">
+              {ROLE_TEMPLATES.map(({ id, ...t }) => <button key={id} type="button" aria-pressed={form.name === t.name} onClick={() => setForm(t)}>{t.name}</button>)}
+            </div>
+            <p className="muted">Or fill in your own below. You can change all of it.</p>
+          </fieldset>
+        )}
         <Field label="Name"><input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required maxLength={40} autoFocus /></Field>
-        <Field label="Level, 1 to 99" hint="People who can add others can only manage levels below their own. Staff is 10 and Manager is 50 to start.">
+        <Field label="Level, 1 to 99" hint="People who can add others can only manage levels below their own. For example, Staff 10, Shift lead 30, Manager 50.">
           <input type="number" min={1} max={99} value={form.rank} onChange={(e) => setForm({ ...form, rank: Number(e.target.value) })} required />
         </Field>
         <fieldset>
@@ -156,7 +176,7 @@ function RoleForm({ role, onDone, onClose }: { role: Role | null; onDone: (t: st
         <Check label="Only in the areas set for each person" checked={form.areaScoped} onChange={(areaScoped) => setForm({ ...form, areaScoped })} />
         {note}
         <footer>
-          {role && !role.builtin && <button type="button" className="danger" disabled={busy} onClick={() => void run(() => api('DELETE', `/api/roles/${role.id}`).then(() => onDone(`Deleted ${role.name}.`)))}>Delete</button>}
+          {role && <button type="button" className="danger" disabled={busy} onClick={() => void run(() => api('DELETE', `/api/roles/${role.id}`).then(() => onDone(`Deleted ${role.name}.`)))}>Delete</button>}
           <button className="primary" disabled={busy}>Save</button>
         </footer>
       </form>

@@ -25,7 +25,8 @@ export function Setup({ onDone }: { onDone: () => void }) {
   const { busy, note, run } = useAction();
   return (
     <Card title="Set up Viewpoint">
-      <form onSubmit={(e) => { const v = values(e); void run(() => api('POST', '/api/setup', v).then(onDone)); }}>
+      <p className="muted">This creates the one admin account. After this, the admin adds roles and people.</p>
+      <form onSubmit={(e) => { const v = values(e); void run(() => api('POST', '/api/setup', v).then(() => { location.hash = '#people'; onDone(); })); }}>
         <Field label="Setup code" hint="Shown at the end of the install, or where the server was started.">
           <input name="code" autoComplete="off" required />
         </Field>

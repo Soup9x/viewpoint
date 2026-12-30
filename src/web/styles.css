@@ -189,6 +189,11 @@ details .row { margin-top: 8px; flex-wrap: wrap; }
 .log time { color: var(--muted); font-variant-numeric: tabular-nums; }
 .log .bad span:nth-child(2) { color: var(--bad); display: flex; gap: 6px; align-items: center; }
 
+.next-step { border: 1px solid var(--orange); flex-wrap: wrap; }
+.next-step > div { flex-basis: 260px; }
+.templates { display: flex; flex-wrap: wrap; gap: 8px; }
+.templates [aria-pressed='true'] { border-color: var(--orange); box-shadow: 0 0 0 1px var(--orange); }
+
 /* Setup */
 .setup { max-width: 1100px; margin: 0 auto; display: grid; gap: 16px; }
 .setup-tile { background: var(--raised); }
