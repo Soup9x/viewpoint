@@ -27,6 +27,8 @@ h1, h2, h3, .brand, .gate-brand, legend { font-family: 'Oxanium Variable', 'Sego
 h1 { font-size: 1.5rem; }
 h2 { font-size: 1.125rem; }
 h3 { font-size: 1rem; }
+b { font-weight: 600; }
+a { color: var(--orange); overflow-wrap: anywhere; }
 ul, ol { list-style: none; padding: 0; }
 .icon { flex: none; }
 .muted { color: var(--muted); }
@@ -166,7 +168,6 @@ form { display: grid; gap: 16px; }
 .with-icon { display: flex; gap: 14px; align-items: flex-start; }
 .with-icon .icon { color: var(--orange); }
 .menu-links { display: grid; gap: 8px; }
-.menu-links:empty { display: none; }
 .menu-links a, .menu-links .icon { display: none; }
 .field { display: grid; gap: 6px; font-weight: 600; }
 .field input, .field select { font-weight: 400; }
@@ -234,10 +235,11 @@ span.fixture { pointer-events: none; }
 .tablets { display: grid; gap: 12px; max-width: 560px; }
 
 /* Signing in */
-.gate { min-height: 100dvh; display: grid; place-items: center; padding: 24px 16px; background: var(--charcoal) url('/honeycomb.svg'); }
+.gate { min-height: 100dvh; display: grid; place-items: center; padding: 24px 16px; background: url('/honeycomb.svg'), url('/honeycomb-accent.svg'), var(--charcoal); }
 .gate-card { width: min(420px, 100%); display: grid; gap: 20px; padding: 32px; border-radius: 20px; background: var(--charcoal); border: 1px solid var(--edge); }
 .gate-brand { display: flex; align-items: center; gap: 12px; font-size: 1.75rem; }
 .gate-brand img { height: 48px; }
+.maker { width: 130px; margin: 4px auto 0; padding-top: 0; }
 .demo-note { color: var(--muted); font-size: 0.9375rem; }
 .demo-note b { color: #fff; }
 .people-grid { display: grid; gap: 10px; }
@@ -261,7 +263,7 @@ span.fixture { pointer-events: none; }
 }
 
 /* Phones */
-@media (max-width: 719px) {
+@media (max-width: 719px), (max-width: 1023px) and (max-height: 500px) {
   .topnav, .who { display: none; }
   .banner { font-size: 0.8125rem; }
   .brand { margin-right: auto; }
@@ -317,7 +319,7 @@ span.fixture { pointer-events: none; }
   .tvs:has(.dock:not(.empty)) .stage { padding-bottom: 56dvh; }
   body:has(.dock:not(.empty)) .toast-area { bottom: auto; top: calc(12px + env(safe-area-inset-top)); }
 }
-@media (max-width: 719px) {
+@media (max-width: 719px), (max-width: 1023px) and (max-height: 500px) {
   .dock:not(.empty) { bottom: calc(65px + env(safe-area-inset-bottom)); }
   .dock .rail-head { gap: 8px; }
   .dock h3 { display: none; }
@@ -330,10 +332,10 @@ span.fixture { pointer-events: none; }
 .plan.small .tile-title { -webkit-line-clamp: 1; }
 .tile-input .icon { width: 1.1em; height: 1.1em; }
 .plan.small .setup-tile .tile-title { -webkit-line-clamp: 2; }
-@media (max-width: 719px) {
+@media (max-width: 719px), (max-width: 1023px) and (max-height: 500px) {
   .strip .segmented { flex: 1; }
   html:has(.dock:not(.empty)) { scroll-padding-bottom: 300px; }
-  .dock .note { display: none; }
+  .dock .note:not(.guess-note) { display: none; }
   .dock .names { display: none; }
   .dock .note.bad { display: flex; }
   .dock .input { min-height: 64px; padding: 6px; }
@@ -342,8 +344,50 @@ span.fixture { pointer-events: none; }
   .plan.small .tile { padding: 2px; font-size: 9px; line-height: 1.05; border-width: 1px; border-radius: 4px; gap: 1px; }
   .plan.small .tile-name { white-space: normal; color: #fff; }
   .plan.small .tile-title, .plan.small .tile-foot, .plan.small .guess { font-size: 8px; }
-  .plan.small:not(.editing) .tile-foot, .plan.small .guess { display: none; }
   .plan.small .fixture { font-size: 8px; }
   .plan.small:not(.editing) .tile .icon { display: none; }
   .plan.small .area h2, .plan.small .area > button:first-child { font-size: 10px; border-radius: 5px; }
+}
+
+/* The brand's honeycomb shows only around the floor plan, never behind text. */
+@media (min-width: 720px) and (min-height: 501px) { .page-tvs .stage { background: url('/honeycomb.svg'); } }
+
+/* Open on a phone */
+.on-phone { display: grid; gap: 16px; }
+.steps { list-style: decimal; padding-left: 1.4em; display: grid; gap: 12px; }
+.steps li::marker { color: var(--orange); font-weight: 600; }
+.phone-address { text-align: center; font-weight: 600; overflow-wrap: anywhere; user-select: all; }
+
+/* Phones: the fewest things that still do the job. */
+@media (max-width: 719px), (max-width: 1023px) and (max-height: 500px) {
+  .page, .topbar { padding-left: max(16px, env(safe-area-inset-left)); padding-right: max(16px, env(safe-area-inset-right)); }
+  .page-tvs, .page-games { padding: 0; }
+  .stage { padding-left: max(16px, env(safe-area-inset-left)); padding-right: max(16px, env(safe-area-inset-right)); }
+  .stage > .rail-head { padding: 0; }
+  .tv-list { gap: 12px; }
+  .list-tiles .tile, .list-tiles .tile.group { min-height: 76px; font-size: 14px; }
+  .list-tiles .tile-detail { display: none; }
+  /* The input's port is a setup detail. Hide its line unless it also says something staff need. */
+  .tile:not(.alert, .busy) .tile-foot:has(> .tile-detail:only-child) { display: none; }
+  .list-head button { min-width: 64px; }
+  /* Same map, stretched taller so each TV is big enough to tap. */
+  .plan.small:not(.editing) { aspect-ratio: 1; }
+  .plan.small:not(.editing) .tile-detail { display: none; }
+  .plan.small .guess { padding: 0; border: 0; white-space: nowrap; letter-spacing: -0.02em; }
+  .plan.small:not(.editing) .fixture-door { border: 0; }
+  .plan.small .tile.alert .tile-foot { white-space: normal; line-height: 1.05; }
+  .menu-links button { justify-content: flex-start; min-height: 48px; border-color: transparent; }
+}
+/* A phone on its side: short, so the remote sits in one row. */
+@media (min-width: 560px) and (max-width: 1023px) and (max-height: 500px) {
+  .tabbar > * { min-height: 48px; flex-direction: row; gap: 8px; }
+  .shell { padding-bottom: calc(48px + env(safe-area-inset-bottom)); }
+  .list-tiles { grid-template-columns: repeat(4, 1fr); }
+  .list-tiles .tile.group { grid-column: span 2; }
+  .dock:not(.empty) { bottom: calc(49px + env(safe-area-inset-bottom)); }
+  .dock .rail-head { grid-template-columns: 1fr 1fr; padding: 8px max(16px, env(safe-area-inset-right)) 8px max(16px, env(safe-area-inset-left)); }
+  .dock .rail-head > .controls-title, .dock .rail-head > .note { grid-column: 1 / -1; }
+  .dock .input { min-height: 48px; flex-direction: row; }
+  .plan.small:not(.editing) { aspect-ratio: 100 / 60; }
+  html:has(.dock:not(.empty)) { scroll-padding-bottom: 190px; }
 }
