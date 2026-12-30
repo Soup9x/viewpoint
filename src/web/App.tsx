@@ -48,10 +48,10 @@ export function App() {
   if (!session.me) return <SignIn session={session} onDone={refresh} />;
   if (session.me.mustChangePassword) return <ForcedPassword onDone={refresh} />;
   if (session.me.mustSetUpTwoStep) return <ForcedTwoStep onDone={refresh} />;
-  return <Shell key={session.me.id} me={session.me} onTablet={session.tablet !== null} fingerprint={session.certificate?.fingerprint ?? null} addressProblem={session.addressProblem} refresh={refresh} />;
+  return <Shell key={session.me.id} me={session.me} onTablet={session.tablet !== null} fingerprint={session.certificate?.fingerprint ?? null} addressProblem={session.addressProblem} trustedName={session.trustedName} refresh={refresh} />;
 }
 
-function Shell({ me, onTablet, fingerprint, addressProblem, refresh }: { me: Me; onTablet: boolean; fingerprint: string | null; addressProblem: string | null; refresh: () => void }) {
+function Shell({ me, onTablet, fingerprint, addressProblem, trustedName, refresh }: { me: Me; onTablet: boolean; fingerprint: string | null; addressProblem: string | null; trustedName: string | null; refresh: () => void }) {
   const { snapshot, connected } = useLive(refresh);
   const { command, notify, layer } = useCommands();
   const [page, setPage] = useState(pageFromHash);
@@ -144,7 +144,7 @@ function Shell({ me, onTablet, fingerprint, addressProblem, refresh }: { me: Me;
           </footer>
         </Dialog>
       )}
-      {onPhone && <OnPhone ownCertificate={fingerprint !== null} onClose={() => setOnPhone(false)} />}
+      {onPhone && <OnPhone trustedName={trustedName} ownCertificate={fingerprint !== null} onClose={() => setOnPhone(false)} />}
     </Ctx>
   );
 }

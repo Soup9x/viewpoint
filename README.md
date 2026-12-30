@@ -59,7 +59,7 @@ Viewpoint runs in the phone's browser, so there's nothing to get from an app sto
 
 1. On a computer, open Viewpoint at the server's address, choose your name at the top right, then **Open on a phone**. It shows a code to scan.
 2. Join the same Wi-Fi on the phone and scan the code. Continue past the certificate warning and sign in.
-3. Tap **More**, then **Trust this device**, and follow the steps for your phone. This [stops the warning](#stop-the-browser-warning).
+3. Tap **More**, then **Trust this device**, and follow the steps for your phone. This [stops the warning](#stop-the-browser-warning). With a [trusted web address](#use-a-trusted-web-address), there's no warning and you skip this step.
 4. Add it to the Home Screen. **iPhone:** in Safari, tap Share, then **Add to Home Screen**. **Android:** in Chrome, open the menu, then **Add to Home screen**.
 5. Open Viewpoint from its new icon and sign in.
 
