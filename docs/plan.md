@@ -18,7 +18,7 @@
 - Infrared codes are built in per brand. There's no way yet to learn one from a remote, and no Roku TV code for HDMI 4.
 - The search for TVs has only met pretend ones. It asks for LG, Sony and Samsung TVs by name and never tries addresses one by one, because that would contact the boxes. We don't know which Samsung business displays answer. Infrared senders aren't searched for.
 - An encrypted TV connection isn't checked against a known certificate, because TVs sign their own. Someone already on the TV network could pose as a TV and collect its key.
-- TV keys and PINs are stored unencrypted in the database, so protect it and its backups.
+- TV keys and PINs are encrypted in the database with the key file in `data/keys`. Restoring a database without that file means connecting LG, Sony and Samsung TVs again.
 - Each device warns about the certificate until someone installs it there. A real domain name would avoid that.
 - If the server's address changes, the installer has to run again to put the new one in the certificate.
 - The Cloudflare tunnel rules are tested with made-up requests, not with a real tunnel. The installer doesn't set one up.

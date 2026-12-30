@@ -43,7 +43,8 @@ const certificates = () =>
   loadCertificates(keys, [...(process.env.VIEWPOINT_HOSTS ?? '').split(','), hostname(), ...addresses.map((a) => a.address)]);
 const tls = encrypted ? certificates() : undefined;
 
-const engine = new Engine(db, new Simulator(), { channels: args.channels, network: args.demo ? null : lan });
+const vault = args.demo ? undefined : openVault(keys);
+const engine = new Engine(db, new Simulator(), { channels: args.channels, network: args.demo ? null : lan, ...(vault && { vault }) });
 const { app, auth, setupCode } = await buildApp({
   db,
   engine,
@@ -51,7 +52,7 @@ const { app, auth, setupCode } = await buildApp({
   webRoot: fileURLToPath(new URL('../../dist', import.meta.url)),
   behindHttps,
   ...(tls && { certificates: tls }),
-  ...(!args.demo && { vault: openVault(keys) }),
+  ...(vault && { vault }),
 });
 
 let polling = false;

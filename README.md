@@ -153,7 +153,7 @@ The LG, Sony, Samsung and infrared code has only been tested against pretend TVs
 7. **Undo:** switch the input, then press **Undo**.
 8. **Unplugged:** pull the TV's power for a minute. Does Viewpoint say there's a problem, and recover afterwards? If it was off, **Last sent** is right.
 
-If something fails, write down the brand, model, step and the exact message. `docker logs viewpoint` may show more.
+If something fails, write down the brand, model, step and the exact message, and send them to whoever looks after Viewpoint for you. Keep them off GitHub, because this repository is public. Logs can hold names and network addresses, so the same goes for those.
 
 ### Good to know about the installer
 
@@ -203,7 +203,7 @@ Working on the code, or pointing a coding agent at it? Read [CLAUDE.md](CLAUDE.m
 | `VIEWPOINT_HOSTS` | Extra addresses or names for the certificate, separated by commas |
 | `VIEWPOINT_HTTPS=1` | Turns off Viewpoint's own encryption, for use behind a reverse proxy that already provides HTTPS. Make sure nothing else can reach the port. |
 
-Certificates and the key that protects two-step secrets are in `data/keys`. Back it up together with the database, and keep both private.
+Certificates and the key that protects two-step secrets and TV keys are in `data/keys`. Back it up together with the database, and keep both private.
 
 ### How it fits together
 

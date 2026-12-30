@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { DeviceProblem, NoAnswer, Simulator } from '../src/server/devices.ts';
 import type { TvNetwork } from '../src/server/drivers/index.ts';
@@ -5,6 +6,7 @@ import { checkGateway, InfraredTv } from '../src/server/drivers/infrared.ts';
 import { LanTv } from '../src/server/drivers/lan.ts';
 import { Sony } from '../src/server/drivers/sony.ts';
 import { Engine } from '../src/server/engine.ts';
+import { Vault } from '../src/server/vault.ts';
 import type { NearbyTv } from '../src/shared/types.ts';
 import { start } from './helpers.ts';
 import { fakeSender, fakeSony } from './tvs.ts';
@@ -12,6 +14,7 @@ import { fakeSender, fakeSony } from './tvs.ts';
 /** Connecting a real TV in Setup and using it like any other. The TV speaks Sony's protocol on this computer. */
 const HOST = '192.168.1.50';
 const KEY = 'made-up-key';
+const vault = new Vault(randomBytes(32));
 const NEARBY: NearbyTv = { host: HOST, name: 'Patio', model: 'FW-55TEST', brand: 'sony', controllable: true };
 let tv: Awaited<ReturnType<typeof fakeSony>>;
 let t: Awaited<ReturnType<typeof start>>;
@@ -33,7 +36,7 @@ beforeEach(async () => {
     checkGateway: (_host) => checkGateway('127.0.0.1', sender.port),
     find: async (skip) => [NEARBY].filter((n) => !skip.has(n.host)),
   };
-  t = await start(0, false, true, network);
+  t = await start(0, false, true, network, vault);
 });
 afterEach(async () => {
   await tv.close();
@@ -94,6 +97,18 @@ test("a TV's key and address stay out of what staff receive", async () => {
   const seen = JSON.stringify([await (await t.as('staff')).state(), (await admin.call('GET', '/api/log')).body]);
   expect(seen).not.toContain(HOST);
   expect(JSON.stringify([seen, links])).not.toContain(KEY);
+});
+
+test("a copied database doesn't give away a TV's key, and one restored without its key file says so", async () => {
+  const admin = await t.as('admin');
+  await admin.call('POST', '/api/tvs/bar-1-tv/link', link);
+  const { secret } = t.db.prepare('SELECT secret FROM tv_links').get() as { secret: string };
+  expect(secret + Buffer.from(secret, 'base64').toString('latin1')).not.toContain(KEY);
+  const before = tv.heard.length;
+  const restored = new Engine(t.db, new Simulator(0), { network });
+  await restored.poll();
+  expect(restored['screens'].get('bar-1')!.error).toBe('Bar 1 needs to be connected again in Setup');
+  expect(tv.heard.length).toBe(before);
 });
 
 test('failing to connect says why and changes nothing', async () => {
@@ -162,8 +177,10 @@ test('connections survive a restart and floor plan edits, and end with the TV', 
   await admin.call('POST', '/api/tvs/bar-1-tv/link', link);
   t.engine.reload();
   expect(closed).not.toHaveBeenCalled();
-  const again = new Engine(t.db, new Simulator(0), { network });
+  const again = new Engine(t.db, new Simulator(0), { network, vault });
   expect(again['screens'].get('bar-1')!.tvs[0]).toMatchObject({ simulated: false, sure: false });
+  await again.poll();
+  expect(again['screens'].get('bar-1')!.tvs[0]).toMatchObject({ sure: true });
   await admin.call('DELETE', '/api/screens/bar-1');
   expect(closed).toHaveBeenCalledTimes(1);
   expect((await admin.call('GET', '/api/tv-links')).body).toEqual([]);

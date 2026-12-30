@@ -987,7 +987,7 @@ export async function buildApp(options: AppOptions) {
       db.prepare(
         `INSERT INTO tv_links VALUES (?, ?, ?, ?, ?, ?)
          ON CONFLICT(tv_id) DO UPDATE SET protocol = excluded.protocol, host = excluded.host, secret = excluded.secret, macs = excluded.macs, model = excluded.model`,
-      ).run(req.params.id, protocol, host, paired.secret, JSON.stringify(paired.macs), paired.model.slice(0, 80));
+      ).run(req.params.id, protocol, host, engine.sealTvSecret(req.params.id, paired.secret), JSON.stringify(paired.macs), paired.model.slice(0, 80));
       db.prepare('DELETE FROM ir_links WHERE tv_id = ?').run(req.params.id);
       db.prepare("UPDATE tvs SET control = 'network' WHERE id = ?").run(req.params.id);
     });

@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import type {
   ApplyResult,
   Area,
@@ -19,6 +20,7 @@ import { getSetting, newId, writeLog, type Db } from './db.ts';
 import { DeviceProblem, type BoxDriver, type Simulator, type TvDriver, type TvReading } from './devices.ts';
 import type { TvLink, TvNetwork } from './drivers/index.ts';
 import { UserError } from './errors.ts';
+import { Vault } from './vault.ts';
 
 const UNDO_WINDOW = 10 * 60_000;
 /** How long "didn't turn on" stays up, so whoever pressed the button sees it. */
@@ -96,6 +98,7 @@ export class Engine {
   private db: Db;
   /** How to reach real TVs. Null in the demo, where every TV is simulated. */
   readonly network: TvNetwork | null;
+  private vault: Vault;
   private real = new Map<string, { link: string; driver: TvDriver }>();
   private screens = new Map<string, Screen>();
   private areas: Area[] = [];
@@ -103,10 +106,12 @@ export class Engine {
   private batches = new Map<string, Batch>();
   private listeners = new Set<() => void>();
 
-  constructor(db: Db, sim: Simulator, { channels = false, network = null }: { channels?: boolean; network?: TvNetwork | null } = {}) {
+  /** Without a vault, connections to real TVs only last until a restart. */
+  constructor(db: Db, sim: Simulator, { channels = false, network = null, vault = new Vault(randomBytes(32)) }: { channels?: boolean; network?: TvNetwork | null; vault?: Vault } = {}) {
     this.db = db;
     this.channels = channels;
     this.network = network;
+    this.vault = vault;
     this.sim = sim;
     this.reload();
   }
@@ -126,9 +131,25 @@ export class Engine {
     const old = this.real.get(tvId);
     if (old?.link === key) return { driver: old.driver, fresh: false };
     old?.driver.close?.();
-    const driver = this.network!.driver(link, asleep);
+    const driver = this.openDriver(tvId, link, asleep);
     this.real.set(tvId, { link: key, driver });
     return { driver, fresh: true };
+  }
+
+  private openDriver(tvId: string, link: TvLink, asleep: boolean): TvDriver {
+    if (link.protocol === 'ir' || link.secret === null) return this.network!.driver(link, asleep);
+    try {
+      return this.network!.driver({ ...link, secret: this.vault.open(link.secret, tvId).toString() }, asleep);
+    } catch {
+      // The database was restored without its key file. Nothing is sent to the TV without its key.
+      const locked = () => Promise.reject(new DeviceProblem('needs to be connected again in Setup'));
+      return { read: locked, setPower: locked, setInput: locked };
+    }
+  }
+
+  /** A TV's key or PIN, encrypted for the database. */
+  sealTvSecret(tvId: string, secret: string | null): string | null {
+    return secret === null ? null : this.vault.seal(Buffer.from(secret), tvId);
   }
 
   /** Reads the floor plan and devices again after an edit. */

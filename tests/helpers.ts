@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { Auth, seedRoles, type UserRecord } from '../src/server/auth.ts';
 import { buildApp } from '../src/server/app.ts';
 import { openDb } from '../src/server/db.ts';
@@ -5,13 +6,14 @@ import { Simulator } from '../src/server/devices.ts';
 import type { TvNetwork } from '../src/server/drivers/index.ts';
 import { Engine } from '../src/server/engine.ts';
 import { DEMO_PASSWORD, seedDemo } from '../src/server/seed.ts';
+import { Vault } from '../src/server/vault.ts';
 import type { ScreenView, Snapshot } from '../src/shared/types.ts';
 
-export async function start(delay = 0, channels = true, demo = true, network: TvNetwork | null = null) {
+export async function start(delay = 0, channels = true, demo = true, network: TvNetwork | null = null, vault = new Vault(randomBytes(32))) {
   const db = openDb(':memory:');
   if (demo) await seedDemo(db, new Auth(db));
   else seedRoles(db);
-  const engine = new Engine(db, new Simulator(delay), { channels, network });
+  const engine = new Engine(db, new Simulator(delay), { channels, network, vault });
   const { app, setupCode } = await buildApp({ db, engine, demo });
 
   /** A browser: keeps its cookies between requests. */
