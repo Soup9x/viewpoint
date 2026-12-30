@@ -1,7 +1,9 @@
+import { createSocket } from 'node:dgram';
 import { createServer as httpServer, type Server } from 'node:http';
 import { createServer as tcpServer, type AddressInfo, type Server as TcpServer } from 'node:net';
 import { afterEach, expect, test } from 'vitest';
 import { bluosDriver, findBluos } from '../src/server/audio/bluos.ts';
+import { readAnnounce, searchBluos, searchHeos } from '../src/server/audio/discover.ts';
 import { AudioEngine } from '../src/server/audio/engine.ts';
 import { findHeos, heosDriver } from '../src/server/audio/heos.ts';
 import { Sonos } from '../src/server/audio/sonos.ts';
@@ -90,13 +92,17 @@ test('HEOS: one connection, waits past "under process", ignores events', async (
 function fakeSonos() {
   const calls: { url: string; method: string; body: string }[] = [];
   let token = 0;
+  const trouble = { offline: false, revoked: false, hold: null as Promise<void> | null };
   let groupId = 'G1';
   const state = { volume: 15, muted: false, fixed: false };
   const fetcher = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input);
     const body = String(init?.body ?? '');
     calls.push({ url, method: init?.method ?? 'GET', body });
+    if (trouble.offline) throw new TypeError('fetch failed');
     const json = (data: object, status = 200) => new Response(JSON.stringify(data), { status });
+    if (url.endsWith('/oauth/access')) await trouble.hold;
+    if (url.endsWith('/oauth/access') && trouble.revoked) return json({ error: 'invalid_grant' }, 400);
     if (url.endsWith('/oauth/access')) return json({ access_token: `A${++token}`, refresh_token: `R${token}`, expires_in: 86400 });
     if (new Headers(init?.headers).get('authorization') !== `Bearer A${token}`) return json({}, 401);
     if (url.endsWith('/households')) return json({ households: [{ id: 'H1' }] });
@@ -104,7 +110,7 @@ function fakeSonos() {
     if (init?.method === 'POST' && !url.includes('/playback/')) Object.assign(state, JSON.parse(body));
     return json(state);
   }) as typeof fetch;
-  return { fetcher, calls, regroup: () => { groupId = 'G2'; }, expire: () => { token++; } };
+  return { fetcher, calls, trouble, regroup: () => { groupId = 'G2'; }, expire: () => { token++; } };
 }
 const KEY = { clientId: 'key', secret: 'hush', redirectUri: 'https://example.com/sonos' };
 
@@ -154,7 +160,7 @@ test('a silent speaker says so, keeps what it last reported, and recovers', asyn
   const server = servers.pop()!;
   (server as Server).closeAllConnections();
   await new Promise((r) => server.close(r));
-  audio.change(admin, 'bar', { volume: 60 });
+  void audio.change(admin, 'bar', { volume: 60 });
   await audio.idle();
   expect(audio.view(admin)[0]).toMatchObject({ state: { volume: 20 }, online: false, error: 'No answer' });
   expect(real.volume).toBe(20);
@@ -167,7 +173,7 @@ test('quick volume changes land on the last one, and an old reading never wins',
   const audio = new AudioEngine(db, { simulated: false });
   real.delay = 20;
   const reading = audio.poll();
-  for (const volume of [30, 40, 50, 60]) audio.change(admin, 'bar', { volume });
+  for (const volume of [30, 40, 50, 60]) void audio.change(admin, 'bar', { volume });
   await Promise.all([reading, audio.idle()]);
   expect(real.volume).toBe(60);
   expect(audio.view(admin)[0]!.state!.volume).toBe(60);
@@ -204,4 +210,121 @@ test('only addresses on the building\'s own network can be added', async () => {
   for (const address of ['192.168.1.5', '10.0.0.5:11010']) {
     expect((await b.call('POST', '/api/audio/zones', { ...zone, address })).status, address).toBe(200);
   }
+});
+
+async function connectedSonos(db = openDb(':memory:')) {
+  const fake = fakeSonos();
+  const sonos = new Sonos(db, fake.fetcher);
+  await sonos.finish(`https://example.com/sonos?code=c&state=${new URL(sonos.start(KEY)).searchParams.get('state')}`);
+  return { db, fake, sonos };
+}
+
+test('Sonos: an outage is not a lost sign-in, but ended access can be connected again', async () => {
+  const { fake, sonos } = await connectedSonos();
+  const d = sonos.driver('P1');
+  fake.trouble.offline = true;
+  await expect(d.read()).rejects.toThrow("Can't reach Sonos");
+  expect(sonos.status().connected).toBe(true);
+  fake.trouble.offline = false;
+  expect((await d.read()).volume).toBe(15);
+  fake.expire();
+  fake.trouble.revoked = true;
+  await expect(d.read()).rejects.toThrow('needs to be connected again');
+  // Setup shows the connect form again, with the key still filled in.
+  expect(sonos.status()).toMatchObject({ connected: false, clientId: 'key' });
+});
+
+test('Sonos: disconnecting while a renewal is on its way stays disconnected', async () => {
+  const { fake, sonos } = await connectedSonos();
+  fake.expire();
+  let release = () => {};
+  fake.trouble.hold = new Promise((r) => { release = r; });
+  const reading = sonos.driver('P1').read();
+  const outcome = expect(reading).rejects.toThrow();
+  await expect.poll(() => fake.calls.filter((c) => c.body.includes('refresh_token')).length).toBe(1);
+  sonos.disconnect();
+  release();
+  await outcome;
+  expect(sonos.status().connected).toBe(false);
+});
+
+test('Sonos: a day of checking 20 speakers stays inside the daily limit', async () => {
+  const { db, fake, sonos } = await connectedSonos();
+  for (let i = 0; i < 20; i++) db.prepare("INSERT INTO audio_zones VALUES (?, ?, 'sonos', NULL, '', 'P1', 1)").run(`z${i}`, `z${i}`);
+  const audio = new AudioEngine(db, { simulated: false, sonos });
+  const from = Date.now();
+  await audio.poll(from);
+  await audio.change(admin, 'z3', { volume: 9 });
+  await audio.poll(from + 10_000);
+  fake.calls.length = 0;
+  let rounds = 0;
+  for (let at = from + 200_000; at < from + 3_800_000; at += 10_000) {
+    sonos['groups'] = null; // real time stands still here, so end the short-lived sharing by hand
+    await audio.poll(at);
+    rounds++;
+  }
+  expect(rounds).toBe(360);
+  expect(fake.calls.length).toBeGreaterThan(0);
+  expect(fake.calls.length * 24).toBeLessThan(20_000);
+});
+
+test('HEOS: a dropped connection is reopened, and a dead one fails instead of hanging', async () => {
+  const seen: { destroy(): void }[] = [];
+  let mute = false;
+  const address = await listen(tcpServer((socket) => {
+    seen.push(socket);
+    socket.on('error', () => {});
+    socket.on('data', () => { if (!mute) socket.write('{"heos":{"command":"player/set_mute","result":"success","message":""}}\r\n'); });
+  }));
+  const d = heosDriver(address, '1');
+  await d.setMuted(true);
+  seen[0]!.destroy();
+  await new Promise((r) => setTimeout(r, 50));
+  await d.setMuted(false);
+  expect(seen).toHaveLength(2);
+  mute = true;
+  await expect(d.setMuted(true)).rejects.toThrow('did not answer');
+  mute = false;
+  await d.setMuted(true);
+  expect(seen).toHaveLength(3);
+});
+
+const text = (s: string) => Buffer.concat([Buffer.from([s.length]), Buffer.from(s)]);
+function announce(records: { kind: number; port?: string }[]) {
+  const body = Buffer.concat([
+    text('AABBCC'), Buffer.from([4, 8, 8, 8, 8, records.length]),
+    ...records.map((r) => Buffer.concat([Buffer.from([0, r.kind, r.port ? 2 : 0]), ...(r.port ? [text('name'), text('Bar'), text('port'), text(r.port)] : [])])),
+  ]);
+  return Buffer.concat([Buffer.from([6]), Buffer.from('LSDP'), Buffer.from([1, body.length + 2, 0x41]), body]);
+}
+const answering = async (reply: Buffer | string) => {
+  const s = createSocket('udp4');
+  s.on('message', (_, from) => s.send(reply, from.port, from.address));
+  await new Promise<void>((r) => s.bind(0, '127.0.0.1', r));
+  return s;
+};
+
+test('finds BluOS players, every zone of a multi-zone one, and ignores junk', async () => {
+  expect(readAnnounce(announce([{ kind: 1 }, { kind: 3, port: '11010' }, { kind: 8 }, { kind: 1, port: '22' }]))).toEqual([11000, 11010, 11000]);
+  for (const junk of ['', 'hello', '\x06LSDP\x01', '\x06LSDP\x01\x00\x00', '\x06LSDP\x01\x40A\x20x']) expect(readAnnounce(Buffer.from(junk, 'latin1'))).toEqual([]);
+  const s = await answering(announce([{ kind: 1 }, { kind: 3, port: '11010' }]));
+  // The address is the sender's, not the 8.8.8.8 the packet claims.
+  expect(await searchBluos(['127.0.0.1'], s.address().port, 0, 300)).toEqual(['127.0.0.1', '127.0.0.1:11010']);
+  s.close();
+});
+
+test('finds HEOS speakers and skips other devices', async () => {
+  const st = 'urn:schemas-denon-com:device:ACT-Denon:1';
+  const heos = await answering(`HTTP/1.1 200 OK\r\nST: ${st}\r\n\r\n`);
+  const other = await answering('HTTP/1.1 200 OK\r\nST: upnp:rootdevice\r\n\r\n');
+  expect(await searchHeos(['127.0.0.1'], '127.0.0.1', heos.address().port, 300)).toEqual(['127.0.0.1']);
+  expect(await searchHeos(['127.0.0.1'], '127.0.0.1', other.address().port, 300)).toEqual([]);
+  heos.close();
+  other.close();
+});
+
+test('only someone who can set up devices may search the network', async () => {
+  const t = await start();
+  expect((await (await t.as('shift')).call('POST', '/api/audio/search')).status).toBe(403);
+  expect((await (await t.as('admin')).call('POST', '/api/audio/search')).body).toHaveLength(2);
 });

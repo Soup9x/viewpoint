@@ -18,7 +18,9 @@ Speakers have their own page, engine and drivers in `src/server/audio`. Bluesoun
 Known gaps:
 
 - Tested only against pretend speakers that follow the published documents, never a real one.
-- Speakers are added by address. Viewpoint doesn't search the network for them.
+- The search for speakers uses the makers' published methods (LSDP for BluOS, UPnP search for HEOS). From inside Docker it needs host networking.
+- The BluOS document doesn't name the field that carries a multi-zone player's port. Viewpoint reads `port`. If a player's further zones are missing or repeated, enter their address and port by hand.
+- All HEOS zones added through one speaker are controlled through that speaker. If it's off, they all say "No answer".
 - Volume, mute, play and pause only. No choosing music, grouping, undo or presets.
 - BluOS documents mute both ways round. Viewpoint sends `mute=1` to mute, as the examples do, and shows what the player reports. Check it first on a real player.
 - Sonos's terms say commercial use may need an extra license. Ask Sonos before a business relies on it.

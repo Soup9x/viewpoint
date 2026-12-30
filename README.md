@@ -51,18 +51,20 @@ When it finishes, it shows a web address and a setup code.
 
 ### Add your speakers
 
-Open **Sound** and choose **Add speakers**.
+Open **Sound** and choose **Add speakers**. Viewpoint looks for Bluesound and HEOS speakers on your network. Tap one, check its name and room, and save. If yours isn't listed, choose **Enter an address**.
 
 | System | How it connects | What you need |
 | --- | --- | --- |
-| Bluesound and other BluOS players | Your own network | The player's network address |
-| Denon and Marantz with HEOS | Your own network | The address of any one HEOS speaker. It lists the rest. |
+| Bluesound and other BluOS players | Your own network | Nothing. It's found automatically. |
+| Denon and Marantz with HEOS | Your own network | Nothing. They're found automatically. |
 | Sonos | Sonos's cloud, so it needs the internet | A free developer key and an https redirect address, entered once |
 | UniFi Play | Not available | Ubiquiti has no official way for other apps to control it. See [why, and a workaround](docs/plan.md#sound). |
 
-- Viewpoint contacts only the speakers you add. The demo's speakers are pretend.
+- Viewpoint searches only when an admin opens **Add speakers**, and otherwise contacts only the speakers you added. The demo's speakers are pretend.
+- The search reaches the network Viewpoint is on. Speakers on another network, or behind Docker's own network, need their address typed in.
 - Reserve each speaker's address in your router so it doesn't change.
 - Changes made in the maker's own app show up within 15 to 30 seconds, or about a minute for Sonos.
+- If a speaker drops off, its card says **No answer** with what it last reported, and recovers by itself when the speaker is back.
 - Play picks up whatever was on last. Choose the music in the maker's app.
 - **Undo** and presets cover TVs only, not sound.
 - Roles need **Change volume and music**. Roles you made before this was added don't have it, so turn it on under **People**.

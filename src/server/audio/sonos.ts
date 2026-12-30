@@ -16,6 +16,11 @@ interface Account {
   state: string | null;
   refreshToken: string | null;
 }
+interface Tokens {
+  access_token: string;
+  refresh_token: string;
+  expires_in: number;
+}
 interface Group {
   id: string;
   playbackState: string;
@@ -25,6 +30,9 @@ interface Player {
   id: string;
   name: string;
 }
+
+/** Sonos turned down the key or the saved access, so trying again won't help. */
+class SignInOver extends AudioError {}
 
 /**
  * Sonos through its official cloud Control API: https://docs.sonos.com/docs/control-sonos-players
@@ -39,7 +47,13 @@ export class Sonos {
 
   constructor(db: Db, fetcher: typeof fetch = fetch) {
     this.db = db;
-    this.fetch = fetcher;
+    this.fetch = async (input, init) => {
+      try {
+        return await fetcher(input, init);
+      } catch {
+        throw new AudioError("Can't reach Sonos. Check the internet connection");
+      }
+    };
   }
 
   private account(): Account | null {
@@ -80,13 +94,17 @@ export class Sonos {
     if (!account?.state || !code || query?.get('state') !== account.state) {
       throw new UserError(400, 'invalid', "That address isn't from this sign-in. Start again, then copy the whole address.");
     }
-    let refreshToken: string;
+    let tokens: Tokens;
     try {
-      refreshToken = await this.token(account, { grant_type: 'authorization_code', code, redirect_uri: account.redirectUri });
-    } catch {
-      throw new UserError(502, 'sonos', "Sonos didn't accept that. Check the key and secret, then start again.");
+      tokens = await this.tokens(account, { grant_type: 'authorization_code', code, redirect_uri: account.redirectUri });
+    } catch (err) {
+      const offline = err instanceof AudioError && !(err instanceof SignInOver);
+      throw new UserError(502, 'sonos', offline ? `${err.message}.` : "Sonos didn't accept that. Check the key and secret, then start again.");
     }
-    this.save({ ...account, state: null, refreshToken });
+    if (this.account()?.state !== account.state) throw new UserError(409, 'stale', 'Someone started connecting Sonos again. Use the newest sign-in.');
+    this.forget();
+    this.save({ ...account, state: null, refreshToken: tokens.refresh_token });
+    this.use(tokens);
   }
 
   disconnect() {
@@ -100,8 +118,12 @@ export class Sonos {
     this.groups = null;
   }
 
-  /** Swaps a code or refresh token for an access token. Returns the refresh token to keep. */
-  private async token(account: Account, body: Record<string, string>): Promise<string> {
+  private use(tokens: Tokens) {
+    this.access = { token: tokens.access_token, until: Date.now() + (tokens.expires_in - 300) * 1000 };
+  }
+
+  /** Swaps a one-time code or refresh token for new tokens. */
+  private async tokens(account: Account, body: Record<string, string>): Promise<Tokens> {
     const res = await this.fetch(`${LOGIN}/access`, {
       method: 'POST',
       headers: {
@@ -111,26 +133,38 @@ export class Sonos {
       body: new URLSearchParams(body).toString(),
       signal: AbortSignal.timeout(ANSWER_WITHIN * 2),
     });
-    if (res.status === 400 || res.status === 401) throw new AudioError('Sonos needs to be connected again');
+    if (res.status === 400 || res.status === 401) throw new SignInOver('Sonos needs to be connected again');
     if (!res.ok) throw new Error(`Sonos sign-in answered ${res.status}`);
-    const data = (await res.json()) as { access_token: string; refresh_token: string; expires_in: number };
-    this.access = { token: data.access_token, until: Date.now() + (data.expires_in - 300) * 1000 };
-    return data.refresh_token;
+    return (await res.json()) as Tokens;
   }
 
   private async accessToken(): Promise<string> {
     if (this.access && this.access.until > Date.now()) return this.access.token;
     // Several speakers can need this at once, so they share one refresh.
-    this.refreshing ??= (async () => {
-      const account = this.account();
-      if (!account?.refreshToken) throw new AudioError("Sonos isn't connected yet");
-      const refreshToken = await this.token(account, { grant_type: 'refresh_token', refresh_token: account.refreshToken });
-      if (refreshToken && refreshToken !== account.refreshToken) this.save({ ...account, refreshToken });
-      return this.access!.token;
-    })().finally(() => {
-      this.refreshing = null;
+    if (this.refreshing) return this.refreshing;
+    const refreshing = this.refresh().finally(() => {
+      if (this.refreshing === refreshing) this.refreshing = null;
     });
-    return this.refreshing;
+    this.refreshing = refreshing;
+    return refreshing;
+  }
+
+  private async refresh(): Promise<string> {
+    const account = this.account();
+    if (!account?.refreshToken) throw new AudioError("Sonos isn't connected");
+    // An admin may reconnect or disconnect while Sonos is answering. Their choice wins.
+    const current = () => this.account()?.refreshToken === account.refreshToken;
+    try {
+      const tokens = await this.tokens(account, { grant_type: 'refresh_token', refresh_token: account.refreshToken });
+      if (!current()) throw new AudioError('Sonos was just reconnected');
+      this.use(tokens);
+      if (tokens.refresh_token) this.save({ ...account, refreshToken: tokens.refresh_token });
+      return tokens.access_token;
+    } catch (err) {
+      // Sonos ended the access, so forget it. Setup then offers to connect again.
+      if (err instanceof SignInOver && current()) this.save({ ...account, refreshToken: null });
+      throw err;
+    }
   }
 
   private async call<T>(path: string, body?: object, retry = true): Promise<T> {

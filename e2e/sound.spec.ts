@@ -27,6 +27,7 @@ test('an admin adds speakers and removes them', async ({ page }) => {
   await signIn(page, 'admin');
   await page.goto('/#sound');
   await page.getByRole('button', { name: 'Add speakers' }).click();
+  await page.getByRole('button', { name: 'Enter an address' }).click();
   await page.getByLabel('Network address').fill('8.8.8.8');
   await page.getByRole('button', { name: 'Find speakers' }).click();
   await expect(page.getByRole('alert')).toContainText('address on your network');
@@ -39,4 +40,20 @@ test('an admin adds speakers and removes them', async ({ page }) => {
   page.on('dialog', (d) => void d.accept());
   await page.getByRole('button', { name: 'Remove' }).click();
   await expect(page.locator('.zone', { hasText: 'Restrooms' })).toHaveCount(0);
+});
+
+test('a speaker found on the network is added in two taps, once', async ({ page }) => {
+  await signIn(page, 'admin');
+  await page.goto('/#sound');
+  await page.getByRole('button', { name: 'Add speakers' }).click();
+  await page.getByRole('button', { name: /Practice HEOS/ }).click();
+  await page.getByRole('button', { name: 'Save' }).click();
+  await expect(page.locator('.zone', { hasText: 'Practice HEOS' })).toContainText('Playing');
+  await page.getByRole('button', { name: 'Add speakers' }).click();
+  await expect(page.getByRole('button', { name: /Practice HEOS.*already added/ })).toBeDisabled();
+  await page.getByRole('button', { name: 'Close' }).click();
+  await page.getByRole('button', { name: 'Set up Practice HEOS' }).click();
+  page.on('dialog', (d) => void d.accept());
+  await page.getByRole('button', { name: 'Remove' }).click();
+  await expect(page.locator('.zone', { hasText: 'Practice HEOS' })).toHaveCount(0);
 });

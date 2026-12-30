@@ -329,6 +329,13 @@ export interface FoundSpeaker {
   name: string;
 }
 
+/** A speaker found by searching the network. */
+export interface NearbySpeaker extends FoundSpeaker {
+  kind: AudioKind;
+  address: string;
+  added: boolean;
+}
+
 export interface SonosStatus {
   connected: boolean;
   clientId: string;

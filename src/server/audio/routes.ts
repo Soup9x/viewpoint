@@ -1,10 +1,10 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
-import { isIPv4 } from 'node:net';
 import { z } from 'zod';
 import { AUDIO_LABEL, type AudioKind, type Permission } from '../../shared/types.ts';
 import type { Actor } from '../auth.ts';
 import { newId, writeLog, type Db } from '../db.ts';
 import { UserError } from '../errors.ts';
+import { localAddress } from './driver.ts';
 import type { AudioEngine } from './engine.ts';
 
 interface Options {
@@ -12,16 +12,6 @@ interface Options {
   audio: AudioEngine;
   ready: (req: FastifyRequest, permission?: Permission) => Actor;
   parse: <T extends z.ZodType>(schema: T, body: unknown) => z.infer<T>;
-}
-
-/** Speakers are on the building's own network, so nothing else can be entered. */
-function localAddress(kind: AudioKind, address: string): boolean {
-  const [host = '', port, ...rest] = address.split(':');
-  if (rest.length || !isIPv4(host)) return false;
-  // Multi-zone BluOS players use one port per zone.
-  if (port !== undefined && !(kind === 'bluos' && /^110[0-3]\d$/.test(port))) return false;
-  const [a, b] = host.split('.').map(Number) as [number, number];
-  return a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
 }
 
 const kind = z.enum(Object.keys(AUDIO_LABEL) as [AudioKind, ...AudioKind[]]);
@@ -67,7 +57,8 @@ export function audioRoutes(app: FastifyInstance, { db, audio, ready, parse }: O
   };
 
   app.post<{ Params: { id: string } }>('/api/audio/zones/:id/set', async (req) => {
-    audio.change(ready(req, 'audio.control'), req.params.id, parse(changeSchema, req.body));
+    // Answers once the speaker has, so the person's slider doesn't jump back while it's on its way.
+    await audio.change(ready(req, 'audio.control'), req.params.id, parse(changeSchema, req.body));
     return { ok: true };
   });
 
@@ -81,6 +72,11 @@ export function audioRoutes(app: FastifyInstance, { db, audio, ready, parse }: O
     const body = parse(z.object({ kind, address }), req.body);
     checkAddress(body);
     return audio.find(body.kind, body.address);
+  });
+
+  app.post('/api/audio/search', async (req) => {
+    ready(req, 'layout.edit');
+    return audio.search();
   });
 
   app.post('/api/audio/zones', async (req) => {
@@ -136,6 +132,7 @@ export function audioRoutes(app: FastifyInstance, { db, audio, ready, parse }: O
     const actor = ready(req, 'layout.edit');
     await audio.sonos.finish(parse(z.object({ pasted: z.string().trim().max(4000) }), req.body).pasted);
     writeLog(db, actor, 'Connected Sonos');
+    audio.recheck('sonos');
     return { ok: true };
   });
 
@@ -143,6 +140,7 @@ export function audioRoutes(app: FastifyInstance, { db, audio, ready, parse }: O
     const actor = ready(req, 'layout.edit');
     audio.sonos.disconnect();
     writeLog(db, actor, 'Disconnected Sonos');
+    audio.recheck('sonos');
     return { ok: true };
   });
 }

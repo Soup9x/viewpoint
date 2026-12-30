@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { AUDIO_LABEL, type AudioChange, type AudioKind, type AudioZoneInput, type AudioZoneRow, type AudioZoneView, type FoundSpeaker, type SonosStatus } from '../shared/types.ts';
+import { AUDIO_LABEL, type AudioChange, type AudioKind, type AudioZoneInput, type AudioZoneRow, type AudioZoneView, type FoundSpeaker, type NearbySpeaker, type SonosStatus } from '../shared/types.ts';
 import { api } from './api.ts';
 import { Dialog, Field, Icon, useAction, useApp } from './ui.tsx';
 
@@ -18,12 +18,13 @@ export function Sound() {
       </div>
       {note}
       {snapshot.audio.length > 0
-        ? <p className="muted">Play picks up whatever was on last. To choose music, use the speaker’s own app.{snapshot.audioSimulated && ' These speakers are simulated.'}</p>
+        ? <p className="muted">To choose music, use the speaker’s own app.{snapshot.audioSimulated && ' These speakers are simulated.'}</p>
         : <p className="muted">No speakers yet. {canSetUp ? 'Add Bluesound, Denon or Marantz HEOS, or Sonos speakers.' : 'An admin can add them.'}</p>}
       <ul className="cards">
         {snapshot.audio.map((z) => <Zone key={z.id} zone={z} onEdit={canSetUp ? () => void edit(z.id) : undefined} />)}
       </ul>
-      {editing && <ZoneForm zone={editing === 'new' ? null : editing} onClose={() => setEditing(null)} />}
+      {editing === 'new' && <AddSpeakers onClose={() => setEditing(null)} />}
+      {editing && editing !== 'new' && <ZoneForm zone={editing} onClose={() => setEditing(null)} />}
     </div>
   );
 }
@@ -42,10 +43,11 @@ function Zone({ zone, onEdit }: { zone: AudioZoneView; onEdit: (() => void) | un
     api('POST', `/api/audio/zones/${zone.id}/set`, change).catch((e: Error) => notify(e.message, true));
 
   // While someone is setting the volume, show their number and send it once they pause.
+  // It stays a moment after the speaker answers, until the new reading arrives here.
   const [draft, setDraft] = useState<number | null>(null);
   useEffect(() => {
     if (draft === null) return;
-    const later = setTimeout(() => void send({ volume: draft }).then(() => setDraft((d) => (d === draft ? null : d))), 300);
+    const later = setTimeout(() => void send({ volume: draft }).then(() => setTimeout(() => setDraft((d) => (d === draft ? null : d)), 200)), 300);
     return () => clearTimeout(later);
   }, [draft]);
 
@@ -58,9 +60,9 @@ function Zone({ zone, onEdit }: { zone: AudioZoneView; onEdit: (() => void) | un
         <h2>{zone.name}</h2>
         <p className={zone.error ? 'error with-status' : 'muted with-status'} role="status">
           {zone.error && <Icon name="alert" size={16} />}
-          {status(zone)}
+          {status(zone)}{room && ` · ${room}`}
         </p>
-        <p className="muted">{[room, AUDIO_LABEL[zone.kind]].filter(Boolean).join(', ')}</p>
+        {onEdit && <p className="muted">{AUDIO_LABEL[zone.kind]}</p>}
       </div>
       {onEdit && <button type="button" onClick={onEdit} aria-label={`Set up ${zone.name}`}>Set up</button>}
       {state && zone.can && (
@@ -82,10 +84,52 @@ function Zone({ zone, onEdit }: { zone: AudioZoneView; onEdit: (() => void) | un
   );
 }
 
-function ZoneForm({ zone, onClose }: { zone: AudioZoneRow | null; onClose: () => void }) {
+/** Looks around first, so most people never need to know an address. */
+function AddSpeakers({ onClose }: { onClose: () => void }) {
+  const [nearby, setNearby] = useState<NearbySpeaker[] | null>(null);
+  const [start, setStart] = useState<Start | null>(null);
+  const { busy, note, run } = useAction();
+  const search = () => run(async () => setNearby(await api<NearbySpeaker[]>('POST', '/api/audio/search')));
+  useEffect(() => { void search(); }, []);
+  if (start) return <ZoneForm zone={null} start={start} onClose={onClose} />;
+  return (
+    <Dialog title="Add speakers" onClose={onClose}>
+      <div className="nearby">
+        <p className="muted" role="status">
+          {busy ? 'Looking for Bluesound and HEOS speakers on your network. This takes a few seconds.'
+            : nearby?.length ? 'Pick a speaker.'
+            : 'No Bluesound or HEOS speakers answered. Check that they’re on and on the same network as Viewpoint, or enter an address.'}
+        </p>
+        {!busy && nearby?.map((s) => (
+          <button key={`${s.kind} ${s.address} ${s.ref}`} type="button" className="pick" disabled={s.added} onClick={() => setStart(s)}>
+            <b>{s.name}</b>
+            <span>{AUDIO_LABEL[s.kind]}{s.added ? ', already added' : ''}</span>
+          </button>
+        ))}
+        {note}
+        <footer>
+          <button type="button" disabled={busy} onClick={() => void search()}>Look again</button>
+          <button type="button" onClick={() => setStart({ kind: 'bluos' })}>Enter an address</button>
+          <button type="button" onClick={() => setStart({ kind: 'sonos' })}>Add Sonos</button>
+        </footer>
+      </div>
+    </Dialog>
+  );
+}
+
+type Start = { kind: AudioKind } | NearbySpeaker;
+
+function ZoneForm({ zone, start, onClose }: { zone: AudioZoneRow | null; start?: Start; onClose: () => void }) {
   const { snapshot, notify } = useApp();
-  const [form, setForm] = useState<AudioZoneInput>(zone ?? { name: '', kind: 'bluos', areaId: null, address: '', ref: '' });
-  const [found, setFound] = useState<FoundSpeaker[] | null>(null);
+  const [form, setForm] = useState<AudioZoneInput>(() => {
+    const { name = '', address = '', ref = '' } = zone ?? (start && 'ref' in start ? start : {});
+    return {
+      kind: zone?.kind ?? start?.kind ?? 'bluos', name: name.slice(0, 40), address, ref,
+      // The room may have been removed from the floor plan since.
+      areaId: snapshot.areas.some((a) => a.id === zone?.areaId) ? zone!.areaId : null,
+    };
+  });
+  const [found, setFound] = useState<FoundSpeaker[] | null>(start && 'ref' in start ? [start] : null);
   const [sonos, setSonos] = useState<SonosStatus | null>(null);
   const { busy, note, run } = useAction();
   const set = (patch: Partial<AudioZoneInput>) => setForm((f) => ({ ...f, ...patch }));
@@ -140,6 +184,9 @@ function ZoneForm({ zone, onClose }: { zone: AudioZoneRow | null; onClose: () =>
                 </select>
               </Field>
             </>
+          )}
+          {form.kind === 'sonos' && sonos?.connected && (
+            <button type="button" className="link" disabled={busy} onClick={() => { if (confirm('Disconnect Sonos? Viewpoint can’t control any Sonos speaker until you connect it again.')) void run(() => api('DELETE', '/api/audio/sonos').then(loadSonos)); }}>Disconnect Sonos</button>
           )}
           {note}
           <footer>

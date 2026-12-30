@@ -1,9 +1,10 @@
-import type { AudioChange, AudioKind, AudioState, AudioZoneRow, AudioZoneView, FoundSpeaker } from '../../shared/types.ts';
+import type { AudioChange, AudioKind, AudioState, AudioZoneRow, AudioZoneView, FoundSpeaker, NearbySpeaker } from '../../shared/types.ts';
 import type { Actor } from '../auth.ts';
 import { writeLog, type Db } from '../db.ts';
 import { UserError } from '../errors.ts';
 import { bluosDriver, findBluos } from './bluos.ts';
-import { AudioError, type AudioDriver } from './driver.ts';
+import { searchBluos, searchHeos } from './discover.ts';
+import { AudioError, localAddress, type AudioDriver } from './driver.ts';
 import { findHeos, heosDriver } from './heos.ts';
 import { Sonos } from './sonos.ts';
 
@@ -107,6 +108,46 @@ export class AudioEngine {
     }
   }
 
+  /** Looks for speakers on this network. Sonos isn't here, because it's reached through its cloud. */
+  async search(): Promise<NearbySpeaker[]> {
+    const rows = this.rows();
+    const nearby = (kind: AudioKind, address: string, s: FoundSpeaker): NearbySpeaker => ({
+      ...s, kind, address,
+      // Any HEOS address reaches every HEOS player, so the player's number is what counts.
+      added: rows.some((r) => r.kind === kind && r.ref === s.ref && (kind === 'heos' || r.address === address)),
+    });
+    if (this.simulated) {
+      return [
+        nearby('bluos', '192.168.1.50', { ref: '', name: 'Practice Bluesound' }),
+        nearby('heos', '192.168.1.60', { ref: '1', name: 'Practice HEOS' }),
+      ];
+    }
+    const [bluos, heos] = await Promise.all([
+      searchBluos().then((list) =>
+        Promise.all(
+          list.filter((a) => localAddress('bluos', a)).slice(0, 100).map((a) =>
+            findBluos(a).then((s) => s.map((x) => nearby('bluos', a, x)), () => []),
+          ),
+        ),
+      ),
+      searchHeos().then(async (list) => {
+        // One HEOS speaker answers for all of them, so stop at the first that does.
+        for (const a of list.filter((x) => localAddress('heos', x)).slice(0, 5)) {
+          const players = await findHeos(a).catch(() => []);
+          if (players.length) return players.map((x) => nearby('heos', a, x));
+        }
+        return [];
+      }),
+    ]);
+    return [...bluos.flat(), ...heos].sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  /** Checks one maker's speakers now instead of at their next turn. */
+  recheck(kind: AudioKind) {
+    for (const z of this.zones.values()) if (z.row.kind === kind) z.nextRead = 0;
+    void this.poll();
+  }
+
   private may(actor: Actor, zone: Zone) {
     if (!actor.permissions.includes('audio.control')) return false;
     return actor.areaIds === null || (zone.row.areaId !== null && actor.areaIds.includes(zone.row.areaId));
@@ -126,7 +167,7 @@ export class AudioEngine {
     }));
   }
 
-  change(actor: Actor, id: string, change: AudioChange) {
+  change(actor: Actor, id: string, change: AudioChange): Promise<void> {
     const zone = this.zones.get(id);
     if (!zone) throw new UserError(404, 'not_found', 'Those speakers no longer exist.');
     if (!this.may(actor, zone)) throw new UserError(403, 'forbidden', `Your role can't change ${zone.row.name}.`);
@@ -164,6 +205,7 @@ export class AudioEngine {
       }
     }).catch((err: unknown) => console.error(err));
     this.changed();
+    return zone.queue;
   }
 
   private failed(zone: Zone, err: unknown) {
@@ -171,13 +213,15 @@ export class AudioEngine {
     zone.error = err instanceof AudioError ? err.message : 'No answer';
   }
 
-  /** How long to wait between checks, within what each maker asks for. */
-  private readEvery(kind: AudioKind): number {
-    if (kind === 'heos') return 15_000;
-    if (kind === 'bluos') return 30_000;
+  /** When to check next, within what each maker asks for. */
+  private nextCheck(kind: AudioKind, now: number): number {
+    if (kind === 'heos') return now + 15_000;
+    if (kind === 'bluos') return now + 30_000;
     // Sonos allows 20,000 requests a day. Use at most 15,000, so people's own commands always fit.
     const players = [...this.zones.values()].filter((z) => z.row.kind === 'sonos').length;
-    return Math.max(60_000, ((players + 2) * 86_400_000) / 15_000);
+    const every = Math.max(60_000, ((players + 2) * 86_400_000) / 15_000);
+    // On the same beat, so all Sonos speakers share one question about groups.
+    return (Math.floor(now / every) + 1) * every;
   }
 
   /** Reads every speaker that's due, to catch changes made in the maker's own app. */
@@ -189,7 +233,7 @@ export class AudioEngine {
         const { version } = zone;
         const before = JSON.stringify([zone.state, zone.online, zone.error]);
         zone.reading = true;
-        zone.nextRead = now + this.readEvery(zone.row.kind);
+        zone.nextRead = this.nextCheck(zone.row.kind, now);
         try {
           const state = await zone.driver.read();
           if (zone.version !== version) return;
