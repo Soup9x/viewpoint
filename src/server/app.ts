@@ -550,7 +550,7 @@ export async function buildApp(options: AppOptions) {
   app.delete<{ Params: { id: string } }>('/api/roles/:id', async (req) => {
     const actor = ready(req, 'roles.manage');
     const role = getRole(db, req.params.id);
-    if (role.builtin) throw new UserError(409, 'fixed', "The starting roles can be edited but not deleted.");
+    if (role.id === 'admin') throw new UserError(409, 'fixed', 'The Admin role always stays.');
     if (db.prepare('SELECT 1 FROM users WHERE role_id = ?').get(role.id)) {
       throw new UserError(409, 'in_use', 'Move the people in this role to another one first.');
     }

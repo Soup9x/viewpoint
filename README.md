@@ -1,58 +1,89 @@
-# Viewpoint
+<p align="center"><img src="public/icon.svg" width="72" alt=""></p>
+<h1 align="center">Viewpoint</h1>
+<p align="center"><b>Every TV in the building, on one screen.</b><br>
+See your whole bar from above, tap a TV, and turn it on or off or switch its input.</p>
 
-One screen to run every TV in the building: power, source and channel, from a phone, tablet or computer.
+![Overhead view of a bar with three TVs selected and power and input buttons beside it](docs/images/overhead.png)
 
-**This is a development trial.** Every TV and box is simulated, and nothing here can reach real equipment yet. Don't run a business on it.
+> [!NOTE]
+> **This is a development trial.** The TVs are simulated, so it's safe to press anything. It can't control real equipment yet.
 
-Contributing, or pointing a coding agent at this? Start with [CLAUDE.md](CLAUDE.md), then [the plan and open work](docs/plan.md).
+## What it does
 
-## Try it
+- **Shows your bar from above.** Draw the rooms, bar counter, tables and doors, then put each TV where it really hangs.
+- **Controls one TV or all of them.** Tap a few TVs, a room name or **Select all**, then pick power or an input. **Undo** takes back your last change.
+- **Saves your favorites.** Presets set many TVs in one tap, such as opening or closing.
+- **Gives everyone the right access.** You decide what each role can do, and the activity log shows who changed what.
+- **Works on what you have.** Use a phone, tablet or computer. Nothing to install on them.
 
-You need [Node.js](https://nodejs.org) 22.18 or newer. In this folder:
+| Draw your own layout | On a phone |
+| --- | --- |
+| ![Layout editor with the bar counter selected](docs/images/layout.png) | <img src="docs/images/phone-list.png" width="190" alt="List of TVs on a phone"> <img src="docs/images/phone-map.png" width="190" alt="Overhead map on a phone"> |
 
-```
-npm install
-npm run demo
-```
+## Get started
 
-Open http://localhost:8080 and sign in as `admin`, `manager`, `shift` or `staff`. The password is `viewpoint-demo`, and the PIN for shared tablets is `2468`. Everything resets when you stop it.
+You need an Ubuntu server with [Docker](https://docs.docker.com/engine/install/ubuntu/), and the installer file `viewpoint-install.sh`. If nobody gave you the file, [make it yourself](#make-the-installer).
 
-To use it from a phone or tablet on the same Wi-Fi, run `npm run demo -- --lan` and open the address it prints. Your computer's firewall may ask you to allow it.
-
-### A pretend shift
-
-1. As `shift`, tap a few TVs, or a room name, then turn them on or off or pick an input. Press **Undo**.
-2. Tap **Select all**, then **Turn off**. It asks first, because the **Big Four** group's sound can feed the building's speakers.
-3. As `staff`, try to change a TV outside the dining room.
-4. As `admin`, open **Setup**, then **Edit layout**. Add a bar counter, tables or walls, and drag the TVs to where they hang.
-5. In **Setup**, tap a TV and use **Practice** to unplug it. Then try to change it.
-6. In **Setup**, approve your tablet, then sign out to see the name and PIN screen.
-
-**Start with an empty floor plan** in Setup removes the made-up bar so you can draw the real one.
-
-### Channels come after launch
-
-Launch covers power and inputs, so Viewpoint contacts only the TVs. To preview game and channel picking, run `npm run demo -- --channels`.
-
-## Install it on a server
-
-For an Ubuntu server with Docker. Make the installer with `npm run package`, copy the one file over, and run it:
+**1. Install it.** Copy the file to the server and run it:
 
 ```
 scp viewpoint-install.sh you@your-server:
 ssh -t you@your-server bash viewpoint-install.sh
 ```
 
-It prints the address and a setup code for creating the first admin account. The app is packed inside the file, so the server needs no GitHub sign-in and no npm, only Docker Hub the first time.
+When it finishes, it shows a web address and a setup code.
+
+**2. Create the admin account.** Open the address and enter the setup code. A new install has no accounts and no default password. This step creates the only one, and it can't be repeated.
+
+<img src="docs/images/first-setup.png" width="560" alt="First setup page asking for the setup code, business name and admin account">
+
+**3. Create your roles.** The admin starts on the **People** page. Choose **Create a role**, start from Manager, Shift lead or Staff, or make your own, then change anything you like. A role can also be limited to certain rooms.
+
+<img src="docs/images/new-role.png" width="560" alt="New role form with starting points and permissions">
+
+**4. Add your people.** Give each person a role and a temporary password. They choose their own the first time they sign in.
+
+**5. Draw your bar.** Open **Setup** and choose **Start with an empty floor plan** to clear the made-up bar. Then use **Edit layout** and **Add a TV**.
+
+> [!IMPORTANT]
+> Sign-ins aren't encrypted yet. Keep Viewpoint on your own network, never open its port to the internet, and don't reuse a password you care about.
+
+### Good to know about the installer
 
 - It uses port 8080, or the next free one up to 8099. Choose your own with `--port 9000`.
 - To update, run a newer installer. Data is backed up first, and if the new version doesn't start, the old one comes back.
 - `--uninstall` removes the app and keeps its data, which lives in the Docker volume `viewpoint-data`.
 - `docker logs viewpoint` shows what it's doing, including the setup code until setup is finished.
 
-Sign-ins travel unencrypted until HTTPS is added in phase 2. Don't open the port to the internet.
+### Make the installer
 
-## Run it with saved data
+On a computer with [Node.js](https://nodejs.org) 22.18 or newer and Git, run `npm run package` in this folder. It creates `viewpoint-install.sh` with the app packed inside, so the server needs no GitHub sign-in.
+
+## Just want to look around?
+
+The demo skips setup and forgets everything when you stop it. You need [Node.js](https://nodejs.org) 22.18 or newer. In this folder:
+
+```
+npm install
+npm run demo
+```
+
+Open http://localhost:8080. The demo comes with practice accounts so you can see how each role feels: `admin`, `manager`, `shift` and `staff`, all with the password `viewpoint-demo` and tablet PIN `2468`. They exist only in the demo.
+
+Things to try:
+
+1. As `shift`, tap a few TVs and switch their input. Then press **Undo**.
+2. Tap **Select all**, then **Turn off**. It asks first, because the **Big Four** group's sound can feed the building's speakers.
+3. As `staff`, try to change a TV outside the dining room.
+4. As `admin`, open **Setup**, tap a TV, and use **Practice** to unplug it. Then try to change it.
+
+To open it on a phone on the same Wi-Fi, run `npm run demo -- --lan` and use the address it prints. To preview channel picking, which comes after launch, run `npm run demo -- --channels`.
+
+## For developers
+
+Working on the code, or pointing a coding agent at it? Read [CLAUDE.md](CLAUDE.md) first, then [the plan and open work](docs/plan.md).
+
+### Run it without Docker
 
 `npm run build`, then `npm start`. Data is kept in `data/viewpoint.db`. The first visit asks for the setup code printed in the terminal, then creates the admin account.
 
@@ -65,7 +96,7 @@ Sign-ins travel unencrypted until HTTPS is added in phase 2. Don't open the port
 
 Put it behind HTTPS before real staff use it over Wi-Fi. That is part of phase 2.
 
-## How it fits together
+### How it fits together
 
 - `src/shared`: types and permissions used by both sides
 - `src/server/engine.ts`: checks every command, sends it, tracks what each device reports, and handles undo and presets
@@ -76,6 +107,6 @@ Put it behind HTTPS before real staff use it over Wi-Fi. That is part of phase 2
 
 Two rules hold everywhere. Viewpoint only sends control commands and never touches video. A device that can't report back is always labelled "Last sent", never shown as confirmed.
 
-## Checks
+### Checks
 
-`npm run typecheck`, `npm test`, and `npm run build && npm run e2e`. The browser tests need Chromium: `npx playwright install chromium`.
+`npm run typecheck`, `npm test`, and `npm run build && npm run e2e`. The browser tests need Chromium: `npx playwright install chromium`. To retake the pictures on this page, run `npm run build`, then `node docs/screenshots.mjs`.
