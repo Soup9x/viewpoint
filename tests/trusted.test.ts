@@ -249,6 +249,7 @@ test('a failed renewal waits a few hours, tells the admin before time runs out, 
 });
 
 test('a damaged file or a disk that is full never takes Viewpoint down', async () => {
+  const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
   const { trusted, at } = create();
   for (const damage of ['', '{"name":"x"}', '{"account":"nonsense"}']) {
     writeFileSync(join(dir, at, 'trusted.json'), damage);
@@ -262,6 +263,8 @@ test('a damaged file or a disk that is full never takes Viewpoint down', async (
   mkdirSync(join(dir, at, 'trusted.json.new'));
   await settled(trusted);
   expect(trusted.view().problem).not.toBeNull();
+  expect(errors).toHaveBeenCalled();
+  errors.mockRestore();
 });
 
 test('only names a public authority could vouch for are accepted', () => {
