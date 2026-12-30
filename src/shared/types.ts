@@ -259,6 +259,10 @@ export interface TrustedAddress {
   /** When the certificate for this name runs out. Null until there is one. */
   validUntil: number | null;
   renewFrom: number | null;
+  /** A device has opened Viewpoint at this name, so the network knows where to find it. */
+  opened: boolean;
+  /** This server's own address, for pointing the name at it. Null when it isn't clear which one it is. */
+  serverAddress: string | null;
   /** The DNS record someone has to add by hand. */
   record: { name: string; value: string } | null;
   problem: string | null;

@@ -9,7 +9,7 @@ import { openDb, writeLog } from './db.ts';
 import { Simulator } from './devices.ts';
 import { Engine } from './engine.ts';
 import { DEMO_PASSWORD, DEMO_PIN, seedDemo, seedSite } from './seed.ts';
-import { loadCertificates, secureFront } from './tls.ts';
+import { buildingAddress, loadCertificates, secureFront } from './tls.ts';
 import { Trusted } from './trusted.ts';
 import { openVault } from './vault.ts';
 
@@ -42,7 +42,15 @@ const addresses = Object.values(networkInterfaces()).flatMap((list) => list ?? [
 const certificates = () =>
   loadCertificates(keys, [...(process.env.VIEWPOINT_HOSTS ?? '').split(','), hostname(), ...addresses.map((a) => a.address)]);
 const tls = encrypted ? certificates() : undefined;
-const trusted = tls && new Trusted({ dir: keys, log: (what, ok) => writeLog(db, null, what, ok) });
+const trusted = tls && new Trusted({
+  dir: keys,
+  log: (what, ok) => writeLog(db, null, what, ok),
+  // In a container, only the installer knows the real address. It lists that one first.
+  serverAddress: buildingAddress([
+    ...(process.env.VIEWPOINT_HOSTS ?? '').split(','),
+    ...(process.env.VIEWPOINT_CONTAINER === '1' ? [] : addresses.map((a) => a.address)),
+  ]),
+});
 
 const engine = new Engine(db, new Simulator(), { channels: args.channels });
 const { app, auth, setupCode } = await buildApp({

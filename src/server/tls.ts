@@ -126,6 +126,10 @@ export function localHosts(wanted: string[]): string[] {
   return [...out].sort();
 }
 
+/** The first address other devices in the building could reach, leaving out this computer's own loopback. */
+export const buildingAddress = (addresses: string[]) =>
+  addresses.map((a) => a.trim()).find((a) => isIP(a) === 4 && !a.startsWith('127.') && !a.startsWith('169.254.') && local.check(a, 'ipv4'));
+
 // ---- Files ----
 
 export interface Certificates {

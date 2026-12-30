@@ -215,6 +215,7 @@ export async function buildApp(options: AppOptions) {
   // ---- Signing in ----
 
   app.get('/api/session', async (req): Promise<SessionInfo> => {
+    trusted?.visited(req.hostname);
     const hash = sessionHash(req);
     const { outside } = originOf(req);
     const actor = hash ? auth.actor(hash, false) : null;
@@ -442,7 +443,7 @@ export async function buildApp(options: AppOptions) {
       req.body,
     );
     const host = trusted.start(body.name, body.method, body.token);
-    writeLog(db, actor, `Asked for a trusted certificate for ${host}`);
+    writeLog(db, actor, `Requested a trusted certificate for ${host}`);
     return trusted.view();
   });
 

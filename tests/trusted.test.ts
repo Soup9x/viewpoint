@@ -13,7 +13,7 @@ import { openDb } from '../src/server/db.ts';
 import { Simulator } from '../src/server/devices.ts';
 import { Engine } from '../src/server/engine.ts';
 import { DEMO_PASSWORD, seedDemo } from '../src/server/seed.ts';
-import { loadCertificates } from '../src/server/tls.ts';
+import { buildingAddress, loadCertificates } from '../src/server/tls.ts';
 import { Trusted, publicName, type TrustedOptions } from '../src/server/trusted.ts';
 import type { TrustedAddress } from '../src/shared/types.ts';
 
@@ -267,6 +267,11 @@ test('a damaged file or a disk that is full never takes Viewpoint down', async (
   errors.mockRestore();
 });
 
+test('the address to point the name at is one other devices can reach', () => {
+  expect(buildingAddress(['', 'barserver', '127.0.0.1', '169.254.3.4', '8.8.8.8', '192.168.1.20', '10.0.0.5'])).toBe('192.168.1.20');
+  expect(buildingAddress(['barserver'])).toBeUndefined();
+});
+
 test('only names a public authority could vouch for are accepted', () => {
   for (const bad of ['viewpoint', '192.168.1.20', 'tv.bar.local', 'a.b.lan', '*.example.com', 'a b.example.com', 'example.com/@evil', '']) {
     expect(() => publicName(bad), bad).toThrow();
@@ -301,6 +306,7 @@ test('only an admin with a password can change it, and the name gets the public 
     ((await app.inject({ url: '/api/session', cookies })).json() as { trustedName: string | null }).trustedName;
   expect([await nameFor({}), await nameFor(manager)]).toEqual([null, NAME]);
 
+  expect((await send(admin, 'GET')).json()).toMatchObject({ opened: false });
   await app.listen({ port: 0, host: '127.0.0.1' });
   const { port } = app.server.address() as AddressInfo;
   const visit = (servername: string, ca: string) =>
@@ -312,6 +318,7 @@ test('only an admin with a password can change it, and the name gets the public 
       }).on('error', reject).end(),
     );
   expect(await visit(NAME, readFileSync(file('ca.pem'), 'utf8'))).toEqual({ issuer: 'CN=Pretend authority', certificate: null });
+  expect((await send(admin, 'GET')).json()).toMatchObject({ opened: true });
   expect((await visit('localhost', certificates.ca)).certificate).toEqual({ fingerprint: certificates.fingerprint });
   await expect(visit('other.example.com', certificates.ca)).rejects.toThrow();
 

@@ -33,11 +33,15 @@ interface State {
   tryAfter?: number | undefined;
   /** Kept until its replacement is ready, even when that is for another name. */
   current?: { name: string; key: string; cert: string } | undefined;
+  /** The name a device has already opened. */
+  opened?: string | undefined;
 }
 
 export interface TrustedOptions {
   dir: string;
   log: (what: string, ok: boolean) => void;
+  /** Shown to the admin as the address the name should point to. */
+  serverAddress?: string | undefined;
   acme?: string;
   cloudflare?: string;
   /** How long a new record gets to reach all of the DNS company's servers. */
@@ -106,6 +110,16 @@ export class Trusted {
     return this.covers(host) ? this.context : undefined;
   }
 
+  /** Someone's browser accepted the certificate at this name. Proves more than looking the name up from here would. */
+  visited(host: string) {
+    if (!this.covers(host) || this.state.opened === host.toLowerCase()) return;
+    try {
+      this.update({ opened: host.toLowerCase() });
+    } catch (err) {
+      console.error(err);
+    }
+  }
+
   /** The name people can open without a warning today, even while a certificate for a new one is on its way. */
   liveName(): string | null {
     const { current } = this.state;
@@ -139,6 +153,8 @@ export class Trusted {
       working: this.working,
       validUntil: dates?.until ?? null,
       renewFrom: dates?.renew ?? null,
+      opened: name !== null && this.state.opened === name,
+      serverAddress: this.options.serverAddress ?? null,
       record: name && method === 'manual' && order?.value ? { name: `_acme-challenge.${name}`, value: order.value } : null,
       problem: problem ?? null,
     };
@@ -148,7 +164,7 @@ export class Trusted {
   warning(): string | null {
     const dates = this.dates();
     const { name, method, problem } = this.state;
-    if (!dates) return !name && problem ? `${problem} It's in Setup, under Trusted web address.` : null;
+    if (!dates) return !name && problem ? `${problem} It's in Setup, under Certificate.` : null;
     const now = Date.now();
     if (now >= dates.until) return `The certificate for ${name} has run out, so devices will refuse to open it. Renew it in Setup.`;
     const grace = method === 'manual' ? 0 : (dates.until - dates.renew) / 3;
@@ -205,7 +221,7 @@ export class Trusted {
   remove(): string | null {
     this.notBusy();
     const { name } = this.state;
-    this.update({ name: null, token: undefined, order: undefined, problem: undefined, tryAfter: undefined, current: undefined });
+    this.update({ name: null, token: undefined, order: undefined, problem: undefined, tryAfter: undefined, current: undefined, opened: undefined });
     this.use(undefined);
     return name;
   }
