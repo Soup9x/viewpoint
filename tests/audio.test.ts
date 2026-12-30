@@ -105,7 +105,7 @@ function fakeSonos() {
     const json = (data: object, status = 200) => new Response(JSON.stringify(data), { status });
     if (url.endsWith('/oauth/access')) await trouble.hold;
     if (url.endsWith('/oauth/access') && trouble.revoked) return json({ error: 'invalid_grant' }, 400);
-    if (url.endsWith('/oauth/access')) return json({ access_token: `A${++token}`, refresh_token: `R${token}`, expires_in: 86400 });
+    if (url.endsWith('/oauth/access')) return json({ access_token: `A${++token}`, refresh_token: `made-up-refresh-token-${token}`, expires_in: 86400 });
     if (new Headers(init?.headers).get('authorization') !== `Bearer A${token}`) return json({}, 401);
     if (url.endsWith('/households')) return json({ households: [{ id: 'H1' }] });
     if (url.endsWith('/groups')) return json({ groups: [{ id: groupId, playbackState: 'PLAYBACK_STATE_PLAYING', playerIds: ['P1'] }], players: [{ id: 'P1', name: 'Dining' }] });
@@ -115,7 +115,7 @@ function fakeSonos() {
   return { fetcher, calls, trouble, regroup: () => { groupId = 'G2'; }, expire: () => { token++; } };
 }
 const vault = new Vault(randomBytes(32));
-const KEY = { clientId: 'key', secret: 'hush', redirectUri: 'https://example.com/sonos' };
+const KEY = { clientId: 'made-up-client-key', secret: 'made-up-client-secret', redirectUri: 'https://example.com/sonos' };
 
 test('Sonos: sign-in is checked, and the secret and tokens never leave the server', async () => {
   const db = openDb(':memory:');
@@ -125,9 +125,11 @@ test('Sonos: sign-in is checked, and the secret and tokens never leave the serve
   await expect(sonos.finish('https://example.com/sonos?code=c&state=wrong')).rejects.toThrow("isn't from this sign-in");
   expect(fake.calls).toEqual([]);
   await sonos.finish(`https://example.com/sonos?code=c&state=${state}`);
-  expect(sonos.status()).toEqual({ connected: true, clientId: 'key', redirectUri: KEY.redirectUri });
+  expect(sonos.status()).toEqual({ connected: true, clientId: KEY.clientId, redirectUri: KEY.redirectUri });
   // The database holds nothing readable, and is no use without the key file.
-  expect(getSetting(db, 'sonos')).not.toMatch(/hush|R1|key/);
+  // Whole made-up values, because a short one can turn up in encrypted text by chance.
+  expect(getSetting(db, 'sonos')).toBeTruthy();
+  expect(getSetting(db, 'sonos')).not.toMatch(/made-up-(client-key|client-secret|refresh-token)/);
   expect(new Sonos(db, undefined, fake.fetcher).status().connected).toBe(false);
   // Still connected after a restart.
   expect(await new Sonos(db, vault, fake.fetcher).find()).toEqual([{ ref: 'P1', name: 'Dining' }]);
@@ -237,7 +239,7 @@ test('Sonos: an outage is not a lost sign-in, but ended access can be connected 
   fake.trouble.revoked = true;
   await expect(d.read()).rejects.toThrow('needs to be connected again');
   // Setup shows the connect form again, with the key still filled in.
-  expect(sonos.status()).toMatchObject({ connected: false, clientId: 'key' });
+  expect(sonos.status()).toMatchObject({ connected: false, clientId: KEY.clientId });
 });
 
 test('Sonos: disconnecting while a renewal is on its way stays disconnected', async () => {
