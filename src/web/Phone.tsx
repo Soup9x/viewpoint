@@ -11,7 +11,7 @@ export function OnPhone({ ownCertificate, onClose }: { ownCertificate: boolean; 
       ) : (
         <div className="on-phone">
           <QrCode text={location.origin} label="QR code that opens Viewpoint on a phone" />
-          <p className="address">{location.origin}</p>
+          <p className="phone-address">{location.origin}</p>
           <ol className="steps">
             <li>Join the staff Wi-Fi on the phone, then scan this code.</li>
             {ownCertificate && <li>The phone warns you about the certificate. Choose to continue and sign in. Then tap More, <b>Trust this device</b>, and follow the steps to stop the warning.</li>}

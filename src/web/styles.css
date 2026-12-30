@@ -354,7 +354,7 @@ span.fixture { pointer-events: none; }
 .on-phone { display: grid; gap: 16px; }
 .steps { list-style: decimal; padding-left: 1.4em; display: grid; gap: 12px; }
 .steps li::marker { color: var(--orange); font-weight: 600; }
-.address { text-align: center; font-weight: 600; overflow-wrap: anywhere; user-select: all; }
+.phone-address { text-align: center; font-weight: 600; overflow-wrap: anywhere; user-select: all; }
 
 /* Phones: the fewest things that still do the job. */
 @media (max-width: 719px), (max-width: 1023px) and (max-height: 500px) {
