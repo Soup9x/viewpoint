@@ -1,9 +1,10 @@
 import cookie from '@fastify/cookie';
 import fastifyStatic from '@fastify/static';
-import fastify, { type FastifyReply, type FastifyRequest } from 'fastify';
+import fastify, { type FastifyReply, type FastifyRequest, type FastifyServerFactory } from 'fastify';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import type { ServerResponse } from 'node:http';
+import { createServer as createHttpServer, type Server, type ServerResponse } from 'node:http';
+import { createServer as createHttpsServer } from 'node:https';
 import { z } from 'zod';
 import {
   ALL_PERMISSIONS,
@@ -35,6 +36,7 @@ import {
   need,
   newToken,
   type Actor,
+  type Origin,
   type UserRecord,
 } from './auth.ts';
 import { getSetting, newId, setSetting, tx, writeLog, type Db } from './db.ts';
@@ -42,19 +44,24 @@ import { DeviceProblem, NoAnswer } from './devices.ts';
 import { isLocalAddress, type Paired } from './drivers/lan.ts';
 import type { Engine } from './engine.ts';
 import { UserError } from './errors.ts';
+import { Limiter } from './limiter.ts';
+import type { Certificates } from './tls.ts';
+import type { Vault } from './vault.ts';
 
 export interface AppOptions {
   db: Db;
   engine: Engine;
   webRoot?: string;
   demo?: boolean;
-  /** Set when Viewpoint is served over HTTPS, so cookies are never sent in the clear. */
-  secureCookies?: boolean;
+  /** Serve HTTPS with these. */
+  certificates?: Certificates;
+  /** Something in front of Viewpoint already serves HTTPS. */
+  behindHttps?: boolean;
+  /** Encrypts two-step secrets. Without one, they only last until a restart. */
+  vault?: Vault;
   logger?: boolean;
 }
 
-const SESSION = 'vp_session';
-const TABLET = 'vp_tablet';
 
 const id = z.string().min(1).max(64);
 const name = z.string().trim().min(1, 'Enter a name.').max(40, 'Keep the name under 40 characters.');
@@ -64,6 +71,7 @@ const username = z
   .string()
   .trim()
   .regex(/^[a-zA-Z0-9._-]{2,32}$/, 'Usernames use 2 to 32 letters, numbers, dots or dashes.');
+const codeSchema = z.string().max(40);
 const permission = z.enum(ALL_PERMISSIONS as [Permission, ...Permission[]]);
 const coord = z.number().min(0).max(PLAN.w);
 
@@ -118,10 +126,32 @@ function parse<T extends z.ZodType>(schema: T, body: unknown): z.infer<T> {
 
 export async function buildApp(options: AppOptions) {
   const { db, engine } = options;
-  const auth = new Auth(db);
-  const app = fastify({ logger: options.logger ?? false, bodyLimit: 256 * 1024 });
+  const auth = new Auth(db, options.vault);
+  const { certificates } = options;
+  const serverFactory: FastifyServerFactory<Server> = (handler) =>
+    certificates
+      ? createHttpsServer({ key: certificates.key, cert: certificates.cert, minVersion: 'TLSv1.2', handshakeTimeout: 10_000 }, handler)
+      : createHttpServer(handler);
+  const app = fastify({ logger: options.logger ?? false, bodyLimit: 256 * 1024, serverFactory });
   const setupCode = randomBytes(4).toString('hex');
-  const cookies = { httpOnly: true, sameSite: 'strict', path: '/', secure: options.secureCookies ?? false } as const;
+  const secure = Boolean(certificates || options.behindHttps);
+  const cookies = { httpOnly: true, sameSite: 'strict', path: '/', secure } as const;
+  // Browsers only accept the __Host- prefix over HTTPS, so nothing on another address or port can plant one.
+  const SESSION = secure ? '__Host-vp_session' : 'vp_session';
+  const TABLET = secure ? '__Host-vp_tablet' : 'vp_tablet';
+  /**
+   * Cloudflare adds this header to everything it passes on, and a visitor can't remove it. Someone on the
+   * bar's network could add it, but that only puts them under the stricter rules for outside.
+   */
+  const originOf = (req: FastifyRequest): Origin => {
+    const visitor = req.headers['cf-connecting-ip'];
+    return visitor === undefined ? { address: req.ip, outside: false } : { address: `outside ${String(visitor).slice(0, 64)}`, outside: true };
+  };
+  const insideOnly = (req: FastifyRequest) => {
+    if (originOf(req).outside) throw new UserError(403, 'inside_only', "This only works on the bar's own network.");
+  };
+  const setupTries = new Limiter(5);
+  const passwordTries = new Limiter(5);
   await app.register(cookie);
 
   app.setErrorHandler((err: Error & { statusCode?: number }, req, reply) => {
@@ -144,6 +174,8 @@ export async function buildApp(options: AppOptions) {
       'Content-Security-Policy',
       "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
     );
+    // Only for the tunnel's address. On the bar's own, it would stop people opening Viewpoint before they trust its certificate.
+    if (originOf(req).outside) reply.header('Strict-Transport-Security', 'max-age=31536000');
     if (!req.url.startsWith('/api/')) return;
     reply.header('Cache-Control', 'no-store');
     // Other websites can't add this header without permission, so they can't act as a signed-in person.
@@ -166,13 +198,14 @@ export async function buildApp(options: AppOptions) {
   const signedIn = (req: FastifyRequest, touch = true): Actor => {
     const hash = sessionHash(req);
     const actor = hash ? auth.actor(hash, touch) : null;
-    if (!actor) throw new UserError(401, 'signed_out', 'Sign in to continue.');
+    if (!actor || (originOf(req).outside && !actor.verified)) throw new UserError(401, 'signed_out', 'Sign in to continue.');
     return actor;
   };
-  /** Signed in and past any forced password change. */
+  /** Signed in, with nothing left to set up first. */
   const ready = (req: FastifyRequest, permission?: Permission): Actor => {
     const actor = signedIn(req);
     if (actor.mustChangePassword) throw new UserError(403, 'change_password', 'Choose a new password first.');
+    if (actor.mustSetUpTwoStep) throw new UserError(403, 'set_up_two_step', 'Set up two-step sign-in first.');
     if (permission) need(actor, permission);
     return actor;
   };
@@ -183,11 +216,12 @@ export async function buildApp(options: AppOptions) {
 
   app.get('/api/session', async (req): Promise<SessionInfo> => {
     const hash = sessionHash(req);
+    const { outside } = originOf(req);
     const actor = hash ? auth.actor(hash, false) : null;
-    const tablet = tabletOf(req);
+    const tablet = outside ? null : tabletOf(req);
     let me: SessionInfo['me'] = null;
-    if (actor) {
-      const { areaIds: _areas, sessionHash: _hash, ...rest } = actor;
+    if (actor && (actor.verified || !outside)) {
+      const { areaIds: _areas, sessionHash: _hash, verified: _verified, signedInAt: _at, ...rest } = actor;
       me = rest;
     }
     return {
@@ -201,12 +235,15 @@ export async function buildApp(options: AppOptions) {
           .prepare('SELECT id, name FROM users WHERE active = 1 AND pin_hash IS NOT NULL ORDER BY name')
           .all() as { id: string; name: string }[],
       },
+      certificate: certificates && !outside ? { fingerprint: certificates.fingerprint } : null,
     };
   });
 
   app.post('/api/setup', async (req, reply) => {
     const body = parse(z.object({ code: z.string().max(64), siteName: name, name, username, password }), req.body);
+    insideOnly(req);
     if (auth.hasUsers()) throw new UserError(409, 'done', 'Viewpoint is already set up.');
+    setupTries.count(req.ip);
     const given = Buffer.from(hashToken(body.code.trim()));
     if (!timingSafeEqual(given, Buffer.from(hashToken(setupCode)))) {
       await new Promise((r) => setTimeout(r, 1000));
@@ -220,12 +257,21 @@ export async function buildApp(options: AppOptions) {
 
   app.post('/api/login', async (req, reply) => {
     const body = parse(z.object({ username: z.string().max(64), password: z.string().max(200) }), req.body);
-    setSession(reply, await auth.signInWithPassword(body.username.trim(), body.password, req.ip));
+    const result = await auth.signInWithPassword(body.username.trim(), body.password, originOf(req));
+    if ('ticket' in result) return result;
+    setSession(reply, result.token);
+    return { ok: true };
+  });
+
+  app.post('/api/login-code', async (req, reply) => {
+    const body = parse(z.object({ ticket: z.string().max(100), code: codeSchema }), req.body);
+    setSession(reply, auth.finishSignIn(body.ticket, body.code));
     return { ok: true };
   });
 
   app.post('/api/login-pin', async (req, reply) => {
     const body = parse(z.object({ userId: id, pin }), req.body);
+    insideOnly(req);
     const tablet = tabletOf(req);
     if (!tablet) throw new UserError(403, 'not_approved', 'PINs only work on approved tablets.');
     setSession(reply, await auth.signInWithPin(body.userId, body.pin, tablet.id));
@@ -246,13 +292,24 @@ export async function buildApp(options: AppOptions) {
     return { ok: true };
   });
 
+  /** Something a person holding a PIN session can't do. */
+  const withPassword = (actor: Actor) => {
+    if (actor.via !== 'password') throw new UserError(403, 'need_password', 'Sign in with your password to do this.');
+  };
+  /** Asks for the password again, so a phone left unlocked isn't enough to change how someone signs in. */
+  const confirmPassword = async (actor: Actor, given: string) => {
+    passwordTries.count(actor.id);
+    if (!(await checkSecret(given, getUser(db, actor.id)!.password_hash))) {
+      throw new UserError(403, 'bad_login', "Your current password isn't right.");
+    }
+    passwordTries.clear(actor.id);
+  };
+
   app.post('/api/me/password', async (req) => {
     const actor = signedIn(req);
     const body = parse(z.object({ current: z.string().max(200), password }), req.body);
-    if (actor.via !== 'password') throw new UserError(403, 'need_password', 'Sign in with your password to do this.');
-    if (!(await checkSecret(body.current, getUser(db, actor.id)!.password_hash))) {
-      throw new UserError(403, 'bad_login', "Your current password isn't right.");
-    }
+    withPassword(actor);
+    await confirmPassword(actor, body.current);
     if (body.current === body.password) throw new UserError(400, 'invalid', 'Choose a password you are not using now.');
     const hash = await hashSecret(body.password);
     db.prepare('UPDATE users SET password_hash = ?, must_change = 0 WHERE id = ?').run(hash, actor.id);
@@ -265,11 +322,103 @@ export async function buildApp(options: AppOptions) {
   app.post('/api/me/pin', async (req) => {
     const actor = ready(req);
     const body = parse(z.object({ pin: pin.nullable() }), req.body);
-    if (actor.via !== 'password') throw new UserError(403, 'need_password', 'Sign in with your password to do this.');
+    withPassword(actor);
     const hash = body.pin ? await hashSecret(body.pin) : null;
     db.prepare('UPDATE users SET pin_hash = ?, pin_fails = 0, pin_locked_until = 0 WHERE id = ?').run(hash, actor.id);
     writeLog(db, actor, body.pin ? 'Set their PIN' : 'Removed their PIN');
     return { ok: true };
+  });
+
+  // ---- Two-step sign-in ----
+
+  /** Works before the rest of the app does, because an admin can require it at the first sign-in. */
+  const choosingTwoStep = (req: FastifyRequest) => {
+    const actor = signedIn(req);
+    if (actor.mustChangePassword) throw new UserError(403, 'change_password', 'Choose a new password first.');
+    withPassword(actor);
+    return actor;
+  };
+
+  app.get('/api/me/two-step', async (req) => {
+    const actor = choosingTwoStep(req);
+    return { codesLeft: auth.twoStep.codesLeft(actor.id), required: auth.twoStep.isRequired(actor.roleId) };
+  });
+
+  app.post('/api/me/two-step/start', async (req) => {
+    const actor = choosingTwoStep(req);
+    const body = parse(z.object({ password: z.string().max(200).optional() }), req.body);
+    if (body.password !== undefined) await confirmPassword(actor, body.password);
+    else if (Date.now() - actor.signedInAt > 10 * 60_000) throw new UserError(403, 'confirm_password', 'Enter your password to continue.');
+    const secret = auth.twoStep.start(actor.id);
+    const label = encodeURIComponent(`Viewpoint:${getUser(db, actor.id)!.username}`);
+    return { secret, link: `otpauth://totp/${label}?secret=${secret}&issuer=Viewpoint` };
+  });
+
+  app.post('/api/me/two-step/confirm', async (req) => {
+    const actor = choosingTwoStep(req);
+    const codes = auth.twoStep.confirm(actor.id, parse(z.object({ code: codeSchema }), req.body).code);
+    auth.markVerified(actor);
+    writeLog(db, actor, 'Turned on two-step sign-in');
+    checkStreams();
+    return { codes };
+  });
+
+  app.post('/api/me/two-step/codes', async (req) => {
+    const actor = choosingTwoStep(req);
+    auth.twoStep.check(actor, parse(z.object({ code: codeSchema }), req.body).code);
+    writeLog(db, actor, 'Made new recovery codes');
+    return { codes: auth.twoStep.newCodes(actor.id) };
+  });
+
+  app.post('/api/me/two-step/off', async (req) => {
+    const actor = choosingTwoStep(req);
+    const body = parse(z.object({ password: z.string().max(200), code: codeSchema }), req.body);
+    await confirmPassword(actor, body.password);
+    auth.twoStep.check(actor, body.code);
+    auth.twoStep.remove(actor.id);
+    writeLog(db, actor, 'Turned off two-step sign-in');
+    checkStreams();
+    return { ok: true };
+  });
+
+  /** Only an admin decides who must use it, or resets it for another admin. */
+  const adminOnly = (actor: Actor) => {
+    if (actor.roleId !== 'admin') throw new UserError(403, 'forbidden', 'Only an admin can do this.');
+  };
+
+  app.put('/api/two-step-policy', async (req) => {
+    const actor = ready(req, 'users.manage');
+    adminOnly(actor);
+    const body = parse(z.object({ requiredFor: z.union([z.literal('all'), z.array(id).max(200)]) }), req.body);
+    const roles = listRoles(db);
+    const who = body.requiredFor === 'all' ? 'all' : roles.filter((r) => body.requiredFor.includes(r.id)).map((r) => r.id);
+    auth.twoStep.setRequiredFor(who);
+    const names = who === 'all' ? 'everyone' : roles.filter((r) => who.includes(r.id)).map((r) => r.name).join(', ') || 'nobody';
+    writeLog(db, actor, `Two-step sign-in is now required for ${names}`);
+    checkStreams();
+    return { ok: true };
+  });
+
+  app.delete<{ Params: { id: string } }>('/api/users/:id/two-step', async (req) => {
+    const actor = ready(req, 'users.manage');
+    const target = findUser(req.params.id);
+    checkReach(actor, target, null);
+    if (target.role_id === 'admin') adminOnly(actor);
+    if (target.id === actor.id) throw new UserError(409, 'self', 'Turn off your own two-step sign-in from your account menu.');
+    auth.twoStep.remove(target.id);
+    auth.endAllSessions(target.id);
+    writeLog(db, actor, `Reset two-step sign-in for ${target.name}`);
+    checkStreams();
+    return { ok: true };
+  });
+
+  /** Public on purpose: a certificate isn't a secret, and phones fetch it before anyone signs in. */
+  app.get('/api/certificate', async (_req, reply) => {
+    if (!certificates) throw new UserError(404, 'not_found', 'There is nothing here.');
+    return reply
+      .header('Content-Type', 'application/x-x509-ca-cert')
+      .header('Content-Disposition', 'attachment; filename="viewpoint.crt"')
+      .send(certificates.ca);
   });
 
   // ---- Live picture of every TV ----
@@ -277,7 +426,7 @@ export async function buildApp(options: AppOptions) {
   const streams = new Set<{ hash: string; raw: ServerResponse }>();
   const push = (stream: { hash: string; raw: ServerResponse }) => {
     const actor = auth.actor(stream.hash, false);
-    if (!actor || actor.mustChangePassword) {
+    if (!actor || actor.mustChangePassword || actor.mustSetUpTwoStep) {
       stream.raw.end('event: signedout\ndata: {}\n\n');
       streams.delete(stream);
       return;
@@ -454,8 +603,9 @@ export async function buildApp(options: AppOptions) {
       denies: JSON.parse(u.denies) as Permission[],
       active: u.active === 1,
       hasPin: u.pin_hash !== null,
+      twoStep: auth.twoStep.isOn(u.id),
     }));
-    return { users, roles: listRoles(db) };
+    return { users, roles: listRoles(db), twoStepFor: auth.twoStep.requiredFor() };
   });
 
   app.post('/api/users', async (req) => {
@@ -588,6 +738,7 @@ export async function buildApp(options: AppOptions) {
 
   app.post('/api/tablets', async (req, reply) => {
     const actor = ready(req, 'layout.edit');
+    insideOnly(req);
     const body = parse(z.object({ name }), req.body);
     if (tabletOf(req)) throw new UserError(409, 'done', 'This device is already approved.');
     const token = newToken();

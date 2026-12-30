@@ -27,7 +27,6 @@ while [ $# -gt 0 ]; do
 done
 if [ -n "$port" ]; then
   [[ $port =~ ^[1-9][0-9]{0,4}$ ]] && [ "$port" -le 65535 ] || die "$port is not a valid port."
-  [ "$port" -ge 1024 ] || die 'ports below 1024 are not supported. Pick a higher one.'
 fi
 
 command -v docker >/dev/null || die 'Docker is not installed on this machine.'
@@ -80,7 +79,6 @@ if [ -n "$port" ]; then
   if in_use "$port"; then die "port $port is already used by something else. Pick another with --port."; fi
 elif [ -n "$current" ]; then
   port=$current
-  [ "$port" -ge 1024 ] || die "Viewpoint is using port $port, but ports below 1024 are no longer supported. Run this again with --port 8080."
 else
   for p in $(seq 8080 8099); do
     if ! in_use "$p"; then port=$p; break; fi
@@ -99,20 +97,34 @@ if ! d build -t "$IMAGE" - <"$work/app.tar.gz" >"$work/build.log" 2>&1; then
   die 'the build failed. The server needs internet access to Docker Hub the first time. Anything already running was left alone.'
 fi
 
+ip=$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -n1 || true)
+[ -n "$ip" ] || ip=$(hostname -I 2>/dev/null | cut -d' ' -f1 || true)
+# The certificate has to name the server's addresses.
+hosts=$({ echo "$ip"; hostname; hostname -I; } 2>/dev/null | tr -s ' \n' ',,' || true)
+
 tz=$(timedatectl show -p Timezone --value 2>/dev/null || cat /etc/timezone 2>/dev/null || true)
 # Shares the server's own network. Waking a sleeping TV is a broadcast, which can't leave Docker's private one.
+# Linux keeps ports below 1024 for root. For those the container starts as root just long enough to become
+# the ordinary user, keeping only the right to open such a port.
 start() {
+  local low=() run=()
+  if [ "$port" -lt 1024 ]; then
+    local as_node='setpriv --reuid node --regid node --clear-groups'
+    low=(--user root --cap-add NET_BIND_SERVICE --cap-add SETUID --cap-add SETGID --health-cmd "$as_node node src/server/health.ts")
+    run=($as_node --inh-caps=-all,+net_bind_service --ambient-caps=-all,+net_bind_service
+      node --disable-warning=ExperimentalWarning src/server/main.ts --lan)
+  fi
   d run -d --name "$NAME" --init --restart unless-stopped \
     --label com.havron.viewpoint=1 --label "com.havron.viewpoint.port=$port" \
-    --network host -e "PORT=$port" -v "$VOLUME:/data" -e "TZ=${tz:-UTC}" \
-    --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges \
+    --network host -e "PORT=$port" -v "$VOLUME:/data" -e "TZ=${tz:-UTC}" -e "VIEWPOINT_HOSTS=$hosts" \
+    --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges ${low[@]+"${low[@]}"} \
     --log-opt max-size=10m --log-opt max-file=3 \
-    "$IMAGE" >/dev/null
+    "$IMAGE" ${run[@]+"${run[@]}"} >/dev/null
 }
 healthy() {
   local i
   for i in $(seq 1 30); do
-    if d exec "$NAME" node -e "fetch('http://127.0.0.1:' + process.env.PORT + '/api/session').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))" >/dev/null 2>&1; then return 0; fi
+    if d exec -u node "$NAME" node src/server/health.ts >/dev/null 2>&1; then return 0; fi
     sleep 1
   done
   return 1
@@ -163,13 +175,12 @@ for old in $(d image ls --filter label=com.havron.viewpoint=1 --format '{{.Repos
   if [ "$old" != "$IMAGE" ]; then d image rm "$old" >/dev/null 2>&1 || true; fi
 done
 
-ip=$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -n1 || true)
-[ -n "$ip" ] || ip=$(hostname -I 2>/dev/null | cut -d' ' -f1 || true)
+fingerprint=$(d logs "$NAME" 2>&1 | sed -n 's/.*Certificate fingerprint: *//p' | tail -n1)
 code=$(d logs "$NAME" 2>&1 | sed -n 's/.*First-time setup code: *//p' | tail -n1)
 
 say "Viewpoint $VERSION is running."
 echo
-echo "  Open:        http://${ip:-this-server}:$port"
+echo "  Open:        https://${ip:-this-server}:$port"
 if [ -n "$code" ]; then echo "  Setup code:  $code"; fi
 echo
 if grep -qs '^ENABLED=yes' /etc/ufw/ufw.conf; then
@@ -177,6 +188,12 @@ if grep -qs '^ENABLED=yes' /etc/ufw/ufw.conf; then
   echo
 fi
 echo 'It starts again by itself when the server restarts. Every TV is simulated until you connect a real one in Setup.'
-echo 'Sign-ins are not encrypted yet, so keep this port on your own network, never open to the internet.'
+echo
+echo 'Your browser will warn you the first time, because the certificate was made on this server.'
+echo 'Choose to continue. To stop the warning on a device, sign in, open your name and choose Trust this device.'
+echo 'It shows a fingerprint. Only trust it if it matches this one:'
+echo "  $fingerprint"
+echo
+echo 'Keep this port on your own network. Never forward it from the internet.'
 exit 0
 #__APP__

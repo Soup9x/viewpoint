@@ -69,6 +69,17 @@ const MIGRATIONS = [
     x REAL NOT NULL, y REAL NOT NULL, w REAL NOT NULL, h REAL NOT NULL, sort INTEGER NOT NULL
   ) STRICT;
   `,
+  `
+  CREATE TABLE two_step (
+    user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    secret TEXT NOT NULL, last_step INTEGER NOT NULL,
+    fails INTEGER NOT NULL DEFAULT 0, locked_until INTEGER NOT NULL DEFAULT 0
+  ) STRICT;
+  CREATE TABLE recovery_codes (
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    code_hash TEXT NOT NULL, PRIMARY KEY (user_id, code_hash)
+  ) STRICT;
+  `,
   // Real TVs on the network. A TV without a row here is simulated.
   `
   CREATE TABLE tv_links (

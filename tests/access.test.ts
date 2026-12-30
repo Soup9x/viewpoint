@@ -169,4 +169,7 @@ test('someone limited to certain rooms can only manage people limited to those r
   // Resetting the password of someone who reaches further would be a way in.
   await admin.call('PATCH', mine, { areaIds: ['dining', 'patio'] });
   expect((await lead.call('PATCH', mine, { password: 'taken-over-123', areaIds: ['dining'] })).status).toBe(403);
+  expect((await lead.call('DELETE', `${mine}/two-step`)).status).toBe(403);
+  await admin.call('PATCH', mine, { areaIds: ['dining'] });
+  expect((await lead.call('DELETE', `${mine}/two-step`)).status).toBe(200);
 });

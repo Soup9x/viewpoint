@@ -260,6 +260,10 @@ export interface Me {
   via: 'password' | 'pin';
   mustChangePassword: boolean;
   hasPin: boolean;
+  /** Two-step sign-in is on. */
+  twoStep: boolean;
+  /** An admin requires it, and it isn't set up yet. */
+  mustSetUpTwoStep: boolean;
 }
 
 export interface SessionInfo {
@@ -268,6 +272,8 @@ export interface SessionInfo {
   siteName: string;
   me: Me | null;
   tablet: { name: string; people: { id: string; name: string }[] } | null;
+  /** Lets a device trust the certificate Viewpoint made for itself. Null when it isn't using one. */
+  certificate: { fingerprint: string } | null;
 }
 
 export interface UserRow {
@@ -280,6 +286,7 @@ export interface UserRow {
   denies: Permission[];
   active: boolean;
   hasPin: boolean;
+  twoStep: boolean;
 }
 
 export interface TabletRow {
