@@ -18,7 +18,7 @@ export function networks(): { address: string; broadcast: string }[] {
 }
 
 /** Opens a socket, asks a few times, and hands over every answer until time is up. */
-function listen(
+export function listen(
   bind: { port: number; address?: string },
   ask: (socket: Socket) => void,
   heard: (packet: Buffer, from: RemoteInfo) => void,

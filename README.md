@@ -123,7 +123,7 @@ Nobody has tried Viewpoint on a real speaker yet. Do this once for each brand, w
 6. If the speaker is grouped with others, check which ones change. Volume and mute should change only the one you picked. Pause and play affect its whole group.
 7. Unplug the speaker, then change its volume in Viewpoint. The card should say **No answer**. Plug it back in, and the card should recover by itself.
 
-Write down the model, its software version and any step that went wrong, and add them to [the plan](docs/plan.md#sound). Leave out addresses and serial numbers.
+If a step went wrong, describe it in [the plan](docs/plan.md#sound) by brand only. Keep your models, software versions, addresses and serial numbers off GitHub, because this repository is public.
 
 ### Good to know about the installer
 
