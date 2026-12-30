@@ -11,11 +11,14 @@ import {
   tileSize,
   type ScreenKind,
   type FixtureKind,
+  LINK_PROTOCOLS,
   PLAN,
+  type LinkProtocol,
   type LogRow,
   type Permission,
   type SessionInfo,
   type TabletRow,
+  type TvLinkRow,
   type UserRow,
 } from '../shared/types.ts';
 import {
@@ -33,6 +36,8 @@ import {
   type UserRecord,
 } from './auth.ts';
 import { getSetting, newId, setSetting, tx, writeLog, type Db } from './db.ts';
+import { DeviceProblem, NoAnswer } from './devices.ts';
+import { isLocalAddress, type Paired } from './drivers/lan.ts';
 import type { Engine } from './engine.ts';
 import { UserError } from './errors.ts';
 
@@ -744,12 +749,80 @@ export async function buildApp(options: AppOptions) {
     return { ok: true };
   });
 
+  // ---- Connecting real TVs ----
+
+  app.get('/api/tv-links', async (req): Promise<TvLinkRow[]> => {
+    ready(req, 'layout.edit');
+    const rows = db.prepare('SELECT tv_id, protocol, host, macs, model FROM tv_links').all() as {
+      tv_id: string; protocol: LinkProtocol; host: string; macs: string; model: string;
+    }[];
+    return rows.map((r) => ({ tvId: r.tv_id, protocol: r.protocol, host: r.host, model: r.model, canWake: r.macs !== '[]' }));
+  });
+
+  /** Can take two minutes with an LG TV, while it waits for someone to allow it on the screen. */
+  app.post<{ Params: { id: string } }>('/api/tvs/:id/link', async (req) => {
+    ready(req, 'layout.edit');
+    const { protocol, host, code } = parse(
+      z.object({
+        protocol: z.enum(Object.keys(LINK_PROTOCOLS) as [LinkProtocol, ...LinkProtocol[]]),
+        host: z.string().trim().refine(isLocalAddress, "Enter the TV's address on your network, such as 192.168.1.50."),
+        code: z.string().trim().max(64).default(''),
+      }),
+      req.body,
+    );
+    if (!engine.network) throw new UserError(409, 'demo', 'The demo only has pretend TVs. Install Viewpoint to connect real ones.');
+    if (protocol === 'sony' && !/^[\x21-\x7e]+$/.test(code)) throw new UserError(400, 'invalid', 'Enter the Pre-Shared Key you set on the TV.');
+    if (protocol === 'samsung' && !/^(\d{4,8})?$/.test(code)) throw new UserError(400, 'invalid', 'The PIN is 4 to 8 digits. Leave it empty if the display has none.');
+    const check = () => {
+      const tv = db.prepare('SELECT screens.name FROM tvs JOIN screens ON screens.id = tvs.screen_id WHERE tvs.id = ?').get(req.params.id) as { name: string } | undefined;
+      if (!tv) throw new UserError(404, 'not_found', 'That TV no longer exists.');
+      if (db.prepare('SELECT 1 FROM tv_links WHERE host = ? AND tv_id <> ?').get(host, req.params.id)) {
+        throw new UserError(409, 'taken', 'Another TV is already connected at that address.');
+      }
+      return tv;
+    };
+    check();
+    let paired: Paired;
+    try {
+      paired = await engine.network.pair(protocol, host, code);
+    } catch (err) {
+      if (err instanceof DeviceProblem) throw new UserError(409, 'tv_problem', `The TV ${err.message}.`);
+      if (err instanceof NoAnswer) {
+        throw new UserError(409, 'no_answer', `Nothing answered as ${LINK_PROTOCOLS[protocol]} at ${host}. Check that the TV is on, the address is right and network control is turned on in its settings.`);
+      }
+      throw err;
+    }
+    // Minutes may have passed, so check again that this is still allowed and still makes sense.
+    const actor = ready(req, 'layout.edit');
+    const tv = check();
+    tx(db, () => {
+      db.prepare(
+        `INSERT INTO tv_links VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(tv_id) DO UPDATE SET protocol = excluded.protocol, host = excluded.host, secret = excluded.secret, macs = excluded.macs, model = excluded.model`,
+      ).run(req.params.id, protocol, host, paired.secret, JSON.stringify(paired.macs), paired.model.slice(0, 80));
+      db.prepare("UPDATE tvs SET control = 'network' WHERE id = ?").run(req.params.id);
+    });
+    writeLog(db, actor, `Connected a real TV to ${tv.name}`);
+    engine.reload();
+    await engine.poll();
+    return { model: paired.model, canWake: paired.macs.length > 0 };
+  });
+
+  app.delete<{ Params: { id: string } }>('/api/tvs/:id/link', async (req) => {
+    const actor = ready(req, 'layout.edit');
+    const { changes } = db.prepare('DELETE FROM tv_links WHERE tv_id = ?').run(req.params.id);
+    if (!changes) throw new UserError(404, 'not_found', "That TV isn't connected.");
+    writeLog(db, actor, 'Disconnected a real TV');
+    engine.reload();
+    return { ok: true };
+  });
+
   // ---- Practice tools: only affect the simulated devices ----
 
   app.post<{ Params: { id: string } }>('/api/simulate/:id', async (req) => {
     ready(req, 'layout.edit');
     const body = parse(z.object({ action: z.enum(['offline', 'online', 'remote-power']) }), req.body);
-    if (!engine.hasDevice(req.params.id)) throw new UserError(404, 'not_found', 'That device no longer exists.');
+    if (!engine.isSimulated(req.params.id)) throw new UserError(404, 'not_found', 'Practice only works on pretend TVs.');
     if (body.action === 'remote-power') engine.sim.pressRemotePower(req.params.id);
     else engine.sim.setOffline(req.params.id, body.action === 'offline');
     await engine.poll();

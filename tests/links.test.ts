@@ -1,0 +1,149 @@
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { DeviceProblem, NoAnswer, Simulator } from '../src/server/devices.ts';
+import type { TvNetwork } from '../src/server/drivers/index.ts';
+import { LanTv } from '../src/server/drivers/lan.ts';
+import { Sony } from '../src/server/drivers/sony.ts';
+import { Engine } from '../src/server/engine.ts';
+import { start } from './helpers.ts';
+import { fakeSony } from './tvs.ts';
+
+/** Connecting a real TV in Setup and using it like any other. The TV speaks Sony's protocol on this computer. */
+const HOST = '192.168.1.50';
+const KEY = 'made-up-key';
+let tv: Awaited<ReturnType<typeof fakeSony>>;
+let t: Awaited<ReturnType<typeof start>>;
+let network: TvNetwork;
+const closed = vi.fn();
+beforeEach(async () => {
+  closed.mockClear();
+  tv = await fakeSony(KEY);
+  const sony = (secret: string | null) => new Sony('127.0.0.1', secret ?? '', tv.port);
+  network = {
+    driver: (link, asleep) => {
+      const driver = new LanTv(link.host, sony(link.secret), { asleep, step: 5, powerWait: 200, inputWait: 200, wake: async () => {} });
+      return Object.assign(driver, { close: closed });
+    },
+    pair: (_protocol, _host, code) => sony(code).pair(),
+  };
+  t = await start(0, false, true, network);
+});
+afterEach(() => tv.close());
+
+const link = { protocol: 'sony', host: HOST, code: KEY };
+
+test('connect a TV, then control it like any other', async () => {
+  const admin = await t.as('admin');
+  tv.input = 2;
+  expect((await admin.call('POST', '/api/tvs/bar-1-tv/link', link)).body).toEqual({ model: 'Sony FW-55TEST', canWake: true });
+  // What the TV says replaces what the practice TV was doing.
+  expect(await admin.screen('bar-1')).toMatchObject({ activeBoxId: 'bar-1-everpass', tvs: [{ simulated: false, sure: true, online: true }] });
+  expect((await admin.state()).simulated).toBe(false);
+
+  const shift = await t.as('shift');
+  await shift.apply([{ screenId: 'bar-1', boxId: 'bar-1-directv' }]);
+  await t.engine.idle();
+  expect(tv.input).toBe(1);
+  const { body } = await shift.apply([{ screenId: 'bar-1', power: false }]);
+  await t.engine.idle();
+  expect(tv.power).toBe(false);
+  await shift.call('POST', `/api/undo/${body.batchId}`);
+  await t.engine.idle();
+  expect(tv.power).toBe(true);
+});
+
+test('only people who set up devices can connect one, and only on the local network', async () => {
+  const manager = await t.as('manager');
+  expect((await manager.call('POST', '/api/tvs/bar-1-tv/link', link)).status).toBe(403);
+  expect((await manager.call('GET', '/api/tv-links')).status).toBe(403);
+  expect((await manager.call('DELETE', '/api/tvs/bar-1-tv/link')).status).toBe(403);
+  const admin = await t.as('admin');
+  for (const host of ['8.8.8.8', '127.0.0.1', 'example.com']) {
+    expect((await admin.call('POST', '/api/tvs/bar-1-tv/link', { ...link, host })).status, host).toBe(400);
+  }
+  expect((await admin.call('POST', '/api/tvs/nope/link', link)).status).toBe(404);
+  await admin.call('POST', '/api/tvs/bar-1-tv/link', link);
+  expect((await admin.call('POST', '/api/tvs/bar-2-tv/link', link)).body.code).toBe('taken');
+});
+
+test("a TV's key and address stay out of what staff receive", async () => {
+  const admin = await t.as('admin');
+  await admin.call('POST', '/api/tvs/bar-1-tv/link', link);
+  const links = (await admin.call('GET', '/api/tv-links')).body;
+  expect(links).toEqual([{ tvId: 'bar-1-tv', protocol: 'sony', host: HOST, model: 'Sony FW-55TEST', canWake: true }]);
+  const seen = JSON.stringify([await (await t.as('staff')).state(), (await admin.call('GET', '/api/log')).body]);
+  expect(seen).not.toContain(HOST);
+  expect(JSON.stringify([seen, links])).not.toContain(KEY);
+});
+
+test('failing to connect says why and changes nothing', async () => {
+  const admin = await t.as('admin');
+  expect((await admin.call('POST', '/api/tvs/bar-1-tv/link', { ...link, code: 'wrong' })).body).toMatchObject({ code: 'tv_problem' });
+  network.pair = () => Promise.reject(new NoAnswer());
+  expect((await admin.call('POST', '/api/tvs/bar-1-tv/link', link)).body.message).toContain('Nothing answered');
+  expect((await admin.call('GET', '/api/tv-links')).body).toEqual([]);
+  expect((await admin.screen('bar-1')).tvs[0]!.simulated).toBe(true);
+});
+
+test('the demo never reaches the network', async () => {
+  const demo = await start(0, false);
+  expect((await (await demo.as('admin')).call('POST', '/api/tvs/bar-1-tv/link', link)).body.code).toBe('demo');
+});
+
+test('a TV that stops answering is shown as such, and recovers', async () => {
+  const admin = await t.as('admin');
+  await admin.call('POST', '/api/tvs/bar-1-tv/link', link);
+  const driver = t.engine['real'].get('bar-1-tv')!.driver;
+  const read = vi.spyOn(driver, 'read').mockRejectedValueOnce(new NoAnswer());
+  await t.engine.poll();
+  expect((await admin.screen('bar-1')).tvs[0]!.online).toBe(false);
+  read.mockRejectedValueOnce(new DeviceProblem('needs to be connected again in Setup'));
+  await t.engine.poll();
+  expect((await admin.screen('bar-1')).error).toBe('Bar 1 needs to be connected again in Setup');
+  await t.engine.poll();
+  expect(await admin.screen('bar-1')).toMatchObject({ error: null, tvs: [{ online: true }] });
+});
+
+test('a TV that ignores a command is reported long enough to notice', async () => {
+  const admin = await t.as('admin');
+  await admin.call('POST', '/api/tvs/bar-1-tv/link', link);
+  vi.spyOn(t.engine['real'].get('bar-1-tv')!.driver, 'setInput').mockRejectedValueOnce(new DeviceProblem("didn't switch to HDMI 2"));
+  await admin.apply([{ screenId: 'bar-1', boxId: 'bar-1-everpass' }]);
+  await t.engine.idle();
+  await t.engine.poll();
+  expect(await admin.screen('bar-1')).toMatchObject({ error: "Bar 1 didn't switch to HDMI 2", activeBoxId: 'bar-1-directv', tvs: [{ online: true }] });
+});
+
+test('a TV that leaves the network when turned off reads "Last sent", and undo still works', async () => {
+  const admin = await t.as('admin');
+  await admin.call('POST', '/api/tvs/bar-1-tv/link', link);
+  const { body } = await admin.apply([{ screenId: 'bar-1', power: false }]);
+  await t.engine.idle();
+  await tv.close();
+  await t.engine.poll();
+  expect((await admin.screen('bar-1')).tvs[0]).toMatchObject({ power: false, sure: false, online: true });
+  expect((await admin.state()).undo?.batchId).toBe(body.batchId);
+});
+
+test('practice tools leave real TVs alone, and disconnecting brings practice back', async () => {
+  const admin = await t.as('admin');
+  await admin.call('POST', '/api/tvs/bar-1-tv/link', link);
+  expect((await admin.call('POST', '/api/simulate/bar-1-tv', { action: 'offline' })).status).toBe(404);
+  expect((await admin.call('DELETE', '/api/tvs/bar-1-tv/link')).status).toBe(200);
+  expect(closed).toHaveBeenCalledTimes(1);
+  expect((await admin.screen('bar-1')).tvs[0]!.simulated).toBe(true);
+  await admin.apply([{ screenId: 'bar-1', power: false }]);
+  await t.engine.idle();
+  expect(tv.power).toBe(true);
+});
+
+test('connections survive a restart and floor plan edits, and end with the TV', async () => {
+  const admin = await t.as('admin');
+  await admin.call('POST', '/api/tvs/bar-1-tv/link', link);
+  t.engine.reload();
+  expect(closed).not.toHaveBeenCalled();
+  const again = new Engine(t.db, new Simulator(0), { network });
+  expect(again['screens'].get('bar-1')!.tvs[0]).toMatchObject({ simulated: false, sure: false });
+  await admin.call('DELETE', '/api/screens/bar-1');
+  expect(closed).toHaveBeenCalledTimes(1);
+  expect((await admin.call('GET', '/api/tv-links')).body).toEqual([]);
+});

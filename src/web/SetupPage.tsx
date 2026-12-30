@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type Poin
 import {
   BOX_LABEL,
   FIXTURES,
+  LINK_PROTOCOLS,
   PLAN,
   tileSize,
   type Area,
@@ -10,9 +11,11 @@ import {
   type Control,
   type Fixture,
   type FixtureKind,
+  type LinkProtocol,
   type ScreenInput,
   type ScreenView,
   type TabletRow,
+  type TvLinkRow,
 } from '../shared/types.ts';
 import { api } from './api.ts';
 import { FixtureShape } from './Tvs.tsx';
@@ -270,7 +273,7 @@ function ScreenForm({ screen, onClose }: { screen: ScreenView | null; onClose: (
 
   return (
     <Dialog wide title={screen ? `Set up ${screen.name}` : 'Add a TV'} onClose={onClose}>
-      <form onSubmit={(e) => { e.preventDefault(); void run(() => (screen ? api('PUT', `/api/screens/${screen.id}`, form) : api('POST', '/api/screens', form)).then(() => done(screen ? `Saved ${form.name}.` : `Added ${form.name}. Use “Edit layout” to drag it to where it hangs.`))); }}>
+      <form onSubmit={(e) => { e.preventDefault(); void run(() => (screen ? api('PUT', `/api/screens/${screen.id}`, form) : api('POST', '/api/screens', form)).then(() => done(screen ? `Saved ${form.name}.` : `Added ${form.name}. Tap it to connect the real TV, or use “Edit layout” to drag it to where it hangs.`))); }}>
         <div className="row">
           <Field label="Name"><input value={form.name} onChange={(e) => set({ name: e.target.value })} required maxLength={40} autoFocus /></Field>
           <Field label="Room">
@@ -309,7 +312,8 @@ function ScreenForm({ screen, onClose }: { screen: ScreenView | null; onClose: (
           ))}
           {form.boxes.length < 8 && <button type="button" onClick={() => set({ boxes: [...form.boxes, { kind: 'directv', input: freeInput, control: 'network' }] })}>{snapshot.channels ? 'Add a source' : 'Add an input'}</button>}
         </fieldset>
-        {screen && <Practice screen={screen} />}
+        {screen && <Connect screen={screen} onLinked={(tvId) => setForm((f) => ({ ...f, tvs: f.tvs.map((t) => (t.id === tvId ? { ...t, control: 'network' } : t)) }))} />}
+        {screen?.tvs.some((t) => t.simulated) && <Practice screen={screen} />}
         {note}
         <footer>
           {screen && <button type="button" className="danger" disabled={busy} onClick={() => { if (confirm(`Remove ${screen.name} from Viewpoint?`)) void run(() => api('DELETE', `/api/screens/${screen.id}`).then(() => done(`Removed ${screen.name}.`))); }}>Remove</button>}
@@ -320,6 +324,80 @@ function ScreenForm({ screen, onClose }: { screen: ScreenView | null; onClose: (
   );
 }
 
+const PREPARE: Record<LinkProtocol, { steps: string; code: string | null }> = {
+  lg: {
+    steps: 'Turn the TV on and stand in front of it. After you press Connect, it asks whether to allow the connection. Choose Yes. So Viewpoint can turn it on later, also allow turning it on over the network in its settings, often called “TV On With Mobile” or “Mobile TV On”.',
+    code: null,
+  },
+  samsung: {
+    steps: 'Only Samsung business displays work, not home TVs. In the display’s settings, turn on network standby so Viewpoint can turn it on.',
+    code: 'PIN, if the display has one',
+  },
+  sony: {
+    steps: 'In the TV’s network settings, open IP control, turn on Pre-Shared Key and make one up. Also turn on “Control remotely” so Viewpoint can turn it on.',
+    code: 'Pre-Shared Key',
+  },
+};
+
+/** Swaps a pretend TV for the real one on the network. */
+function Connect({ screen, onLinked }: { screen: ScreenView; onLinked: (tvId: string) => void }) {
+  const [links, setLinks] = useState<TvLinkRow[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const load = useCallback(() => api<TvLinkRow[]>('GET', '/api/tv-links').then(setLinks, (e: Error) => setError(e.message)), []);
+  useEffect(() => { void load(); }, [load]);
+  if (!links) return error && <p className="error">{error}</p>;
+  return (
+    <fieldset>
+      <legend>Connection</legend>
+      {screen.tvs.map((t) => (
+        <ConnectOne key={t.id} tvId={t.id} name={screen.kind === 'group' ? t.name : screen.name} link={links.find((l) => l.tvId === t.id) ?? null} onChange={(linked) => { if (linked) onLinked(t.id); return load(); }} />
+      ))}
+    </fieldset>
+  );
+}
+
+function ConnectOne({ tvId, name, link, onChange }: { tvId: string; name: string; link: TvLinkRow | null; onChange: (linked: boolean) => Promise<void> }) {
+  const [open, setOpen] = useState(false);
+  const [protocol, setProtocol] = useState<LinkProtocol>(link?.protocol ?? 'lg');
+  const [host, setHost] = useState(link?.host ?? '');
+  const [code, setCode] = useState('');
+  const { busy, note, run } = useAction();
+  const prepare = PREPARE[protocol];
+  const connect = () => run(() => api('POST', `/api/tvs/${tvId}/link`, { protocol, host, code }).then(() => { setOpen(false); setCode(''); return onChange(true); }));
+  // This sits inside the TV's own form, so Enter must not save that one.
+  const onKeyDown = (e: KeyboardEvent) => { if (e.key === 'Enter') { e.preventDefault(); void connect(); } };
+  return (
+    <div>
+      <div className="row">
+        <span>{name}: {link ? `connected to ${link.model} at ${link.host}` : 'practice only, no real TV'}</span>
+        {!open && <button type="button" onClick={() => setOpen(true)}>{link ? 'Connect again' : 'Connect a real TV'}</button>}
+        {link && !open && <button type="button" disabled={busy} onClick={() => void run(() => api('DELETE', `/api/tvs/${tvId}/link`).then(() => onChange(false)))}>Disconnect</button>}
+      </div>
+      {link && !link.canWake && <p className="muted">Viewpoint couldn’t find this TV’s hardware address, so it may not be able to turn it on.</p>}
+      {open && (
+        <>
+          <div className="row">
+            <Field label="Kind of TV">
+              <select value={protocol} disabled={busy} onChange={(e) => { setProtocol(e.target.value as LinkProtocol); setCode(''); }}>
+                {(Object.keys(LINK_PROTOCOLS) as LinkProtocol[]).map((p) => <option key={p} value={p}>{LINK_PROTOCOLS[p]}</option>)}
+              </select>
+            </Field>
+            <Field label="Address on the network"><input value={host} disabled={busy} placeholder="192.168.1.50" inputMode="decimal" autoComplete="off" onChange={(e) => setHost(e.target.value)} onKeyDown={onKeyDown} /></Field>
+            {prepare.code && <Field label={prepare.code}><input type="password" value={code} disabled={busy} autoComplete="off" onChange={(e) => setCode(e.target.value)} onKeyDown={onKeyDown} /></Field>}
+          </div>
+          <p className="muted">{prepare.steps}</p>
+          {busy && <p role="status">{protocol === 'lg' ? 'Look at the TV and choose Yes when it asks.' : 'Connecting.'}</p>}
+          <div className="row">
+            <button type="button" disabled={busy || !host.trim()} onClick={() => void connect()}>Connect</button>
+            <button type="button" disabled={busy} onClick={() => setOpen(false)}>Cancel</button>
+          </div>
+        </>
+      )}
+      {note}
+    </div>
+  );
+}
+
 /** Lets you see how Viewpoint reacts to everyday trouble, using the simulated devices. */
 function Practice({ screen }: { screen: ScreenView }) {
   const { busy, note, run } = useAction();
@@ -327,7 +405,7 @@ function Practice({ screen }: { screen: ScreenView }) {
   return (
     <details>
       <summary>Practice: pretend something goes wrong</summary>
-      {screen.tvs.map((t) => (
+      {screen.tvs.filter((t) => t.simulated).map((t) => (
         <div className="row" key={t.id}>
           <span>{screen.kind === 'group' ? t.name : screen.name}</span>
           <button type="button" disabled={busy} onClick={() => void run(async () => {

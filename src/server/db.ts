@@ -69,6 +69,14 @@ const MIGRATIONS = [
     x REAL NOT NULL, y REAL NOT NULL, w REAL NOT NULL, h REAL NOT NULL, sort INTEGER NOT NULL
   ) STRICT;
   `,
+  // Real TVs on the network. A TV without a row here is simulated.
+  `
+  CREATE TABLE tv_links (
+    tv_id TEXT PRIMARY KEY REFERENCES tvs(id) ON DELETE CASCADE,
+    protocol TEXT NOT NULL, host TEXT NOT NULL UNIQUE,
+    secret TEXT, macs TEXT NOT NULL, model TEXT NOT NULL
+  ) STRICT;
+  `,
 ];
 
 export function openDb(file: string): Db {

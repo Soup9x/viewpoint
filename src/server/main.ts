@@ -5,6 +5,7 @@ import { buildApp } from './app.ts';
 import { Auth, seedRoles } from './auth.ts';
 import { openDb } from './db.ts';
 import { Simulator } from './devices.ts';
+import { lan } from './drivers/index.ts';
 import { Engine } from './engine.ts';
 import { DEMO_PASSWORD, DEMO_PIN, seedDemo, seedSite } from './seed.ts';
 
@@ -29,7 +30,7 @@ if (args.demo) {
   if (!db.prepare('SELECT 1 FROM areas LIMIT 1').get()) seedSite(db);
 }
 
-const engine = new Engine(db, new Simulator(), { channels: args.channels });
+const engine = new Engine(db, new Simulator(), { channels: args.channels, network: args.demo ? null : lan });
 const { app, auth, setupCode } = await buildApp({
   db,
   engine,
@@ -54,11 +55,13 @@ const poller = setInterval(async () => {
 const port = Number(args.port);
 await app.listen({ port, host: args.lan ? '0.0.0.0' : '127.0.0.1' });
 
+const { n: real } = db.prepare('SELECT COUNT(*) AS n FROM tv_links').get() as { n: number };
+const running = `Viewpoint is running. ${real ? `Real TVs connected: ${real}.` : 'Every TV is simulated until you connect one in Setup.'}`;
 if (process.env.VIEWPOINT_CONTAINER === '1') {
   // Addresses in here belong to the container, so the installer prints the real one.
-  console.log('\nViewpoint is running with simulated TVs.');
+  console.log(`\n${running}`);
 } else {
-  console.log(`\nViewpoint is running with simulated TVs.\n\n  This computer:  http://localhost:${port}`);
+  console.log(`\n${running}\n\n  This computer:  http://localhost:${port}`);
   if (args.lan) {
     for (const list of Object.values(networkInterfaces())) {
       for (const net of list ?? []) {
@@ -78,6 +81,7 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
     clearInterval(poller);
     await app.close();
     await engine.idle();
+    engine.close();
     db.close();
     process.exit(0);
   });

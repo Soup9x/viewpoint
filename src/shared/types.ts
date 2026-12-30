@@ -29,6 +29,24 @@ export const BOX_LABEL: Record<BoxKind, string> = {
 export type Control = 'network' | 'cloud' | 'ir';
 export type Brand = 'LG' | 'Samsung' | 'Hisense' | 'Other';
 
+/** Real TVs Viewpoint can control over the local network. */
+export const LINK_PROTOCOLS = {
+  lg: 'LG smart TV',
+  samsung: 'Samsung business display',
+  sony: 'Sony BRAVIA',
+} as const;
+export type LinkProtocol = keyof typeof LINK_PROTOCOLS;
+
+/** For people who set up devices. Keys and PINs never leave the server. */
+export interface TvLinkRow {
+  tvId: string;
+  protocol: LinkProtocol;
+  host: string;
+  model: string;
+  /** False when Viewpoint doesn't know the hardware address it needs to wake the TV. */
+  canWake: boolean;
+}
+
 /** Size of the floor plan in plan units. Tiles and rooms are placed in these units. */
 export const PLAN = { w: 100, h: 72 } as const;
 const TILES = {
@@ -77,6 +95,8 @@ export interface TvView {
   /** False when the state is only the last command sent, not a reading. */
   sure: boolean;
   online: boolean;
+  /** A pretend TV: nothing real is controlled. */
+  simulated: boolean;
 }
 
 export interface Playing {
@@ -166,6 +186,7 @@ export interface UndoInfo {
 
 export interface Snapshot {
   siteName: string;
+  /** Every TV here is a pretend one. */
   simulated: boolean;
   /** Channel and event picking. Off at launch, when Viewpoint only talks to the TVs. */
   channels: boolean;
