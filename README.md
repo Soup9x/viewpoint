@@ -6,12 +6,13 @@ See your whole bar from above, tap a TV, and turn it on or off or switch its inp
 ![Overhead view of a bar with three TVs selected and power and input buttons beside it](docs/images/overhead.png)
 
 > [!NOTE]
-> **This is a development trial.** The TVs are simulated, so it's safe to press anything. It can't control real equipment yet.
+> **This is a development trial.** The TVs are simulated. Speakers you add on the **Sound** page are real, but that hasn't been tested on real speakers yet.
 
 ## What it does
 
 - **Shows your bar from above.** Draw the rooms, bar counter, tables and doors, then put each TV where it really hangs.
 - **Controls one TV or all of them.** Tap a few TVs, a room name or **Select all**, then pick power or an input. **Undo** takes back your last change.
+- **Turns the sound up and down.** Set the volume, mute, or pause the music for each set of speakers.
 - **Saves your favorites.** Presets set many TVs in one tap, such as opening or closing.
 - **Gives everyone the right access.** You decide what each role can do, and the activity log shows who changed what.
 - **Keeps sign-ins safe.** Every connection is encrypted, and two-step sign-in is there for anyone who wants it. An admin can require it.
@@ -102,6 +103,40 @@ curl -k https://localhost:8080/api/certificate -o viewpoint.crt
 
 Putting [Cloudflare Access](https://developers.cloudflare.com/cloudflare-one/access-controls/) in front adds another sign-in before anyone reaches Viewpoint. We recommend it.
 
+### Add your speakers
+
+Open **Sound** and choose **Add speakers**. Viewpoint looks for Bluesound and HEOS speakers on your network. Tap one, check its name and room, and save. If yours isn't listed, choose **Enter an address**.
+
+| System | How it connects | What you need |
+| --- | --- | --- |
+| Bluesound and other BluOS players | Your own network | Nothing. It's found automatically. |
+| Denon and Marantz with HEOS | Your own network | Nothing. They're found automatically. |
+| Sonos | Sonos's cloud, so it needs the internet | A free developer key and an https redirect address, entered once |
+| UniFi Play | Not available | Ubiquiti has no official way for other apps to control it. See [why, and a workaround](docs/plan.md#sound). |
+
+- Viewpoint searches only when an admin opens **Add speakers**, and otherwise contacts only the speakers you added. The demo's speakers are pretend.
+- The search reaches the network Viewpoint is on. Speakers on another network, or behind Docker's own network, need their address typed in.
+- Reserve each speaker's address in your router so it doesn't change.
+- Changes made in the maker's own app show up within 15 to 30 seconds, or about a minute for Sonos.
+- If a speaker drops off, its card says **No answer** with what it last reported, and recovers by itself when the speaker is back.
+- Play picks up whatever was on last. Choose the music in the maker's app.
+- **Undo** and presets cover TVs only, not sound.
+- Roles need **Change volume and music**. Roles you made before this was added don't have it, so turn it on under **People**.
+
+### Try your first real speaker
+
+Nobody has tried Viewpoint on a real speaker yet. Do this once for each brand, when the room is empty and the volume is low.
+
+1. Play some music from the maker's own app.
+2. Open **Sound**, choose **Add speakers**, and add the speaker. Note whether it was found or you had to type its address.
+3. Check that the card shows the same volume as the maker's app.
+4. Move the volume a little, then press **Mute**, **Unmute**, **Pause** and **Play**. Listen each time. On Bluesound, check **Mute** first, because the maker's instructions contradict themselves about it.
+5. Change the volume in the maker's app. The card should follow within 30 seconds, or about a minute for Sonos.
+6. If the speaker is grouped with others, check which ones change. Volume and mute should change only the one you picked. Pause and play affect its whole group.
+7. Unplug the speaker, then change its volume in Viewpoint. The card should say **No answer**. Plug it back in, and the card should recover by itself.
+
+If a step went wrong, describe it in [the plan](docs/plan.md#sound) by brand only. Keep your models, software versions, addresses and serial numbers off GitHub, because this repository is public.
+
 ### Good to know about the installer
 
 - It uses port 8080, or the next free one up to 8099. Choose your own with `--port 9000`.
@@ -149,13 +184,14 @@ Working on the code, or pointing a coding agent at it? Read [CLAUDE.md](CLAUDE.m
 | `VIEWPOINT_HOSTS` | Extra addresses or names for the certificate, separated by commas |
 | `VIEWPOINT_HTTPS=1` | Turns off Viewpoint's own encryption, for use behind a reverse proxy that already provides HTTPS. Make sure nothing else can reach the port. |
 
-Certificates and the key that protects two-step secrets are in `data/keys`. Back it up together with the database, and keep both private.
+Certificates and the key that protects two-step and Sonos secrets are in `data/keys`. Back it up together with the database, and keep both private.
 
 ### How it fits together
 
 - `src/shared`: types and permissions used by both sides
 - `src/server/engine.ts`: checks every command, sends it, tracks what each device reports, and handles undo and presets
 - `src/server/devices.ts`: the small interface each device driver implements, and the simulator behind it today
+- `src/server/audio`: speakers. `engine.ts` checks and queues commands, with one driver file per maker
 - `src/server/auth.ts`: passwords, PINs, sessions, roles
 - `src/server/two-step.ts`: authenticator codes, recovery codes and who must use them
 - `src/server/tls.ts`: the certificates, and sending plain connections to HTTPS

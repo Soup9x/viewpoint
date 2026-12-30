@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { Snapshot } from '../shared/types.ts';
+import type { LiveState } from '../shared/types.ts';
 
 /** The server sends a fresh picture at least every 15 seconds. Two missed ones mean the link is dead. */
 const SILENT_MS = 35_000;
@@ -12,7 +12,7 @@ const FIRST_PICTURE_MS = 3000;
  * so this also reconnects when the page comes back or goes quiet.
  */
 export function useLive(onSignedOut: () => void) {
-  const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
+  const [snapshot, setSnapshot] = useState<LiveState | null>(null);
   const [connected, setConnected] = useState(true);
 
   useEffect(() => {
@@ -32,7 +32,7 @@ export function useLive(onSignedOut: () => void) {
       mine.onmessage = (e) => {
         heard = Date.now();
         clearTimeout(late);
-        setSnapshot(JSON.parse(e.data as string) as Snapshot);
+        setSnapshot(JSON.parse(e.data as string) as LiveState);
         setConnected(true);
       };
       mine.addEventListener('signedout', () => {
