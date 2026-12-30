@@ -54,6 +54,18 @@ Your browser warns you the first time you open the address. That's expected, bec
 > [!IMPORTANT]
 > Keep Viewpoint on your own network and never forward its port from the internet. If you want to reach it from home, use a [Cloudflare tunnel](#reach-it-from-outside-optional).
 
+## Put it on your phone
+
+Viewpoint runs in the phone's browser, so there's nothing to get from an app store.
+
+1. On a computer, open Viewpoint at the server's address, choose your name at the top right, then **Open on a phone**. It shows a code to scan.
+2. Join the same Wi-Fi on the phone and scan the code. Continue past the certificate warning and sign in.
+3. Tap **More**, then **Trust this device**, and follow the steps for your phone. This [stops the warning](#stop-the-browser-warning).
+4. Add it to the Home Screen. **iPhone:** in Safari, tap Share, then **Add to Home Screen**. **Android:** in Chrome, open the menu, then **Add to Home screen**.
+5. Open Viewpoint from its new icon and sign in.
+
+On a phone it works on your own Wi-Fi, or through a [tunnel](#reach-it-from-outside-optional) if you've set one up. The icon is meant to open Viewpoint full screen. That hasn't been tried on real phones yet, and Android may open it in a Chrome tab instead.
+
 ## Keeping it secure
 
 ### Two-step sign-in
@@ -184,7 +196,7 @@ Certificates and the key that protects two-step and Sonos secrets are in `data/k
 - `src/server/two-step.ts`: authenticator codes, recovery codes and who must use them
 - `src/server/tls.ts`: the certificates, and sending plain connections to HTTPS
 - `src/server/app.ts`: the web API and the live update stream
-- `src/web`: the React app
+- `src/web`: the React app. Colors, fonts and logos in `styles.css` and `public` follow the Havron brand guide v1.0
 
 Two rules hold everywhere. Viewpoint only sends control commands and never touches video. A device that can't report back is always labelled "Last sent", never shown as confirmed.
 

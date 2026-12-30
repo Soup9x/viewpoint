@@ -38,7 +38,15 @@ UniFi Play can't be controlled directly. Ubiquiti publishes no interface for it,
 - The shared group's input is simulated as if its TVs switch it. In reality a switch or matrix in front of them probably does.
 - Channel listings and games are made up.
 - The installer was tested on a real Docker daemon, not yet on an Ubuntu Server machine.
+- Adding Viewpoint to the Home Screen hasn't been tried on real phones with its own certificate. Android needs [trusted HTTPS](https://web.dev/articles/install-criteria) to install it as a full-screen app, so it may only make a shortcut. iPhones can [add any site as a web app](https://www.macrumors.com/how-to/save-safari-bookmark-web-app-iphone-home-screen/).
+- A phone that can't reach the server shows the browser's own error page. A service worker could show a friendlier one, once the certificate is trusted.
 - Screens were tested in Chromium at phone, tablet and computer sizes, not on real phones or iPads.
+
+## Phone app
+
+Viewpoint on a phone is the same web app, added to the Home Screen. A store app would need Apple and Google accounts, reviews and a separate release for every change, and would control nothing more. Look at this again only if staff need alerts while the app is closed.
+
+Keep phone screens simple: a TV's name and what it shows, and the few buttons staff use every shift. Setup details such as HDMI ports stay on bigger screens.
 
 ## Reaching it from outside
 
