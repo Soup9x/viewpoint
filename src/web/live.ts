@@ -3,6 +3,8 @@ import type { Snapshot } from '../shared/types.ts';
 
 /** The server sends a fresh picture at least every 15 seconds. Two missed ones mean the link is dead. */
 const SILENT_MS = 35_000;
+/** A new connection sends a picture straight away. Longer than this and we say so. */
+const FIRST_PICTURE_MS = 3000;
 
 /**
  * Keeps the picture of every TV up to date, and says when the connection is lost.
@@ -16,20 +18,25 @@ export function useLive(onSignedOut: () => void) {
   useEffect(() => {
     let source: EventSource;
     let retry: ReturnType<typeof setTimeout> | undefined;
+    let late: ReturnType<typeof setTimeout> | undefined;
     let stopped = false;
     let heard = Date.now();
     const open = () => {
       clearTimeout(retry);
       source?.close();
       heard = Date.now();
+      clearTimeout(late);
+      late = setTimeout(() => setConnected(false), FIRST_PICTURE_MS);
       const mine = new EventSource('/api/stream');
       source = mine;
       mine.onmessage = (e) => {
         heard = Date.now();
+        clearTimeout(late);
         setSnapshot(JSON.parse(e.data as string) as Snapshot);
         setConnected(true);
       };
       mine.addEventListener('signedout', () => {
+        clearTimeout(late);
         mine.close();
         onSignedOut();
       });
@@ -44,11 +51,9 @@ export function useLive(onSignedOut: () => void) {
         }
       };
     };
-    /** Back from a locked phone or another app: what's on screen may be old until a new picture arrives. */
+    /** Back from a locked phone or another app: get a new picture, since the old one may be out of date. */
     const wake = () => {
-      if (document.visibilityState !== 'visible') return;
-      if (Date.now() - heard > SILENT_MS) setConnected(false);
-      open();
+      if (document.visibilityState === 'visible') open();
     };
     const watch = setInterval(() => {
       if (document.visibilityState !== 'visible' || Date.now() - heard <= SILENT_MS) return;
@@ -65,6 +70,7 @@ export function useLive(onSignedOut: () => void) {
     return () => {
       stopped = true;
       clearTimeout(retry);
+      clearTimeout(late);
       clearInterval(watch);
       document.removeEventListener('visibilitychange', wake);
       removeEventListener('pageshow', onShow);

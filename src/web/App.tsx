@@ -7,6 +7,7 @@ import { People } from './People.tsx';
 import { Presets } from './Presets.tsx';
 import { SetupPage } from './SetupPage.tsx';
 import { ForcedPassword, PasswordForm, Setup, SignIn } from './SignIn.tsx';
+import { OnPhone } from './Phone.tsx';
 import { Remote } from './Remote.tsx';
 import { Channels } from './Tvs.tsx';
 import { Ctx, Dialog, Field, Icon, useAction, useCommands, type IconName } from './ui.tsx';
@@ -52,6 +53,7 @@ function Shell({ me, onTablet, refresh }: { me: Me; onTablet: boolean; refresh: 
   const { command, notify, layer } = useCommands();
   const [page, setPage] = useState(pageFromHash);
   const [menu, setMenu] = useState(false);
+  const [onPhone, setOnPhone] = useState(false);
 
   useEffect(() => {
     const onHash = () => setPage(pageFromHash());
@@ -128,13 +130,17 @@ function Shell({ me, onTablet, refresh }: { me: Me; onTablet: boolean; refresh: 
       {layer}
       {menu && (
         <Dialog title={me.name} onClose={() => setMenu(false)}>
-          <nav className="menu-links" onClick={() => setMenu(false)}>{pages.filter((p) => p.icon === 'more').map((p) => link(p))}</nav>
+          <nav className="menu-links" onClick={() => setMenu(false)}>
+            {pages.filter((p) => p.icon === 'more').map((p) => link(p))}
+            <button type="button" onClick={() => setOnPhone(true)}>Open on a phone</button>
+          </nav>
           <Account me={me} notify={(t) => { setMenu(false); notify(t); refresh(); }} />
           <footer>
             <button type="button" className="big" onClick={() => void signOut()}>{onTablet ? 'Switch person' : 'Sign out'}</button>
           </footer>
         </Dialog>
       )}
+      {onPhone && <OnPhone onClose={() => setOnPhone(false)} />}
     </Ctx>
   );
 }

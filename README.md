@@ -48,6 +48,17 @@ When it finishes, it shows a web address and a setup code.
 > [!IMPORTANT]
 > Sign-ins aren't encrypted yet. Keep Viewpoint on your own network, never open its port to the internet, and don't reuse a password you care about.
 
+### Put it on your phone
+
+Viewpoint runs in the phone's browser, so there's nothing to get from an app store.
+
+1. On a computer, open Viewpoint at the server's address, choose your name at the top right, then **Open on a phone**. It shows a code to scan.
+2. Join the same Wi-Fi on the phone and scan the code.
+3. Add it to the Home Screen. **iPhone:** in Safari, tap Share, then **Add to Home Screen**. **Android:** in Chrome, open the menu, then **Add to Home screen**.
+4. Open Viewpoint from its new icon and sign in.
+
+It only works on your own Wi-Fi, not over mobile data. On an iPhone the icon opens Viewpoint full screen. On Android it opens in a Chrome tab until HTTPS is set up, which is part of phase 2.
+
 ### Good to know about the installer
 
 - It uses port 8080, or the next free one up to 8099. Choose your own with `--port 9000`.
@@ -103,7 +114,7 @@ Put it behind HTTPS before real staff use it over Wi-Fi. That is part of phase 2
 - `src/server/devices.ts`: the small interface each device driver implements, and the simulator behind it today
 - `src/server/auth.ts`: passwords, PINs, sessions, roles
 - `src/server/app.ts`: the web API and the live update stream
-- `src/web`: the React app
+- `src/web`: the React app. Colors, fonts and logos in `styles.css` and `public` follow the Havron brand guide v1.0
 
 Two rules hold everywhere. Viewpoint only sends control commands and never touches video. A device that can't report back is always labelled "Last sent", never shown as confirmed.
 

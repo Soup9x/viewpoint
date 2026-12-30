@@ -19,7 +19,14 @@
 - The shared group's input is simulated as if its TVs switch it. In reality a switch or matrix in front of them probably does.
 - Channel listings and games are made up.
 - The installer was tested on a real Docker daemon, not yet on an Ubuntu Server machine.
+- Without HTTPS, Android won't install Viewpoint as a full-screen app ([Chrome's rules](https://web.dev/articles/install-criteria)), and no phone can show a friendly page when the server can't be reached. iPhones can [add it as a web app](https://www.macrumors.com/how-to/save-safari-bookmark-web-app-iphone-home-screen/) now.
 - Screens were tested in Chromium at phone, tablet and computer sizes, not on real phones or iPads.
+
+## Phone app
+
+Viewpoint on a phone is the same web app, added to the Home Screen. A store app would need Apple and Google accounts, reviews and a separate release for every change, and would control nothing more. Look at this again only if staff need alerts while the app is closed.
+
+Keep phone screens simple: a TV's name and what it shows, and the few buttons staff use every shift. Setup details such as HDMI ports stay on bigger screens.
 
 ## Good review targets
 
