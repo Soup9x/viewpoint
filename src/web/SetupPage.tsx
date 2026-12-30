@@ -15,6 +15,7 @@ import {
   type TabletRow,
 } from '../shared/types.ts';
 import { api } from './api.ts';
+import { TrustedAddressCard } from './TrustedAddress.tsx';
 import { FixtureShape } from './Tvs.tsx';
 import { Check, Dialog, Field, Icon, useAction, useApp } from './ui.tsx';
 
@@ -34,7 +35,7 @@ const withAll = (draft: Draft, screens: ScreenView[]): Draft => ({
 });
 
 export function SetupPage() {
-  const { snapshot, notify } = useApp();
+  const { me, snapshot, notify } = useApp();
   const [draft, setDraft] = useState<Draft | null>(null);
   const [picked, setPicked] = useState<Target | null>(null);
   const [editing, setEditing] = useState<ScreenView | 'new' | null>(null);
@@ -75,6 +76,7 @@ export function SetupPage() {
       <Editor draft={draft} setDraft={setDraft} picked={picked} setPicked={setPicked} onOpen={setEditing} />
       {!draft && <button type="button" className="link start-over" disabled={busy} onClick={clear}>Start with an empty floor plan</button>}
       <Tablets />
+      {me.roleId === 'admin' && me.via === 'password' && <TrustedAddressCard />}
       {editing && (editing === 'new' || current) && <ScreenForm screen={current} onClose={() => setEditing(null)} />}
     </div>
   );

@@ -39,6 +39,7 @@ import type { Engine } from './engine.ts';
 import { UserError } from './errors.ts';
 import { Limiter } from './limiter.ts';
 import type { Certificates } from './tls.ts';
+import type { Trusted } from './trusted.ts';
 import type { Vault } from './vault.ts';
 
 export interface AppOptions {
@@ -48,6 +49,8 @@ export interface AppOptions {
   demo?: boolean;
   /** Serve HTTPS with these. */
   certificates?: Certificates;
+  /** Looks after a public certificate for a real domain name, used beside `certificates`. */
+  trusted?: Trusted;
   /** Something in front of Viewpoint already serves HTTPS. */
   behindHttps?: boolean;
   /** Encrypts two-step secrets. Without one, they only last until a restart. */
@@ -120,10 +123,14 @@ function parse<T extends z.ZodType>(schema: T, body: unknown): z.infer<T> {
 export async function buildApp(options: AppOptions) {
   const { db, engine } = options;
   const auth = new Auth(db, options.vault);
-  const { certificates } = options;
+  const { certificates, trusted } = options;
   const serverFactory: FastifyServerFactory<Server> = (handler) =>
     certificates
-      ? createHttpsServer({ key: certificates.key, cert: certificates.cert, minVersion: 'TLSv1.2', handshakeTimeout: 10_000 }, handler)
+      ? createHttpsServer({
+          key: certificates.key, cert: certificates.cert, minVersion: 'TLSv1.2', handshakeTimeout: 10_000,
+          // Visitors using the real name get the public certificate. Everyone else gets Viewpoint's own.
+          SNICallback: (host, done) => done(null, trusted?.contextFor(host)),
+        }, handler)
       : createHttpServer(handler);
   const app = fastify({ logger: options.logger ?? false, bodyLimit: 256 * 1024, serverFactory });
   const setupCode = randomBytes(4).toString('hex');
@@ -228,7 +235,8 @@ export async function buildApp(options: AppOptions) {
           .prepare('SELECT id, name FROM users WHERE active = 1 AND pin_hash IS NOT NULL ORDER BY name')
           .all() as { id: string; name: string }[],
       },
-      certificate: certificates && !outside ? { fingerprint: certificates.fingerprint } : null,
+      certificate: certificates && !outside && !trusted?.covers(req.hostname) ? { fingerprint: certificates.fingerprint } : null,
+      addressProblem: me?.roleId === 'admin' ? (trusted?.warning() ?? null) : null,
     };
   });
 
@@ -412,6 +420,42 @@ export async function buildApp(options: AppOptions) {
       .header('Content-Type', 'application/x-x509-ca-cert')
       .header('Content-Disposition', 'attachment; filename="viewpoint.crt"')
       .send(certificates.ca);
+  });
+
+  // ---- A real name with a certificate every device trusts ----
+
+  const addressAdmin = (req: FastifyRequest) => {
+    const actor = ready(req);
+    adminOnly(actor);
+    withPassword(actor);
+    if (!trusted) throw new UserError(404, 'not_found', "This copy of Viewpoint doesn't look after its own certificates.");
+    return { actor, trusted };
+  };
+
+  app.get('/api/trusted-address', async (req) => addressAdmin(req).trusted.view());
+
+  app.post('/api/trusted-address', async (req) => {
+    const { actor, trusted } = addressAdmin(req);
+    const body = parse(
+      z.object({ name: z.string().max(300), method: z.enum(['cloudflare', 'manual']), token: z.string().trim().max(300).optional() }),
+      req.body,
+    );
+    const host = trusted.start(body.name, body.method, body.token);
+    writeLog(db, actor, `Asked for a trusted certificate for ${host}`);
+    return trusted.view();
+  });
+
+  app.post('/api/trusted-address/check', async (req) => {
+    const { trusted } = addressAdmin(req);
+    await trusted.check(parse(z.object({ anyway: z.boolean().default(false) }), req.body).anyway);
+    return trusted.view();
+  });
+
+  app.delete('/api/trusted-address', async (req) => {
+    const { actor, trusted } = addressAdmin(req);
+    const host = trusted.remove();
+    if (host) writeLog(db, actor, `Removed the trusted address ${host}`);
+    return trusted.view();
   });
 
   // ---- Live picture of every TV ----

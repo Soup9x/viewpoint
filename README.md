@@ -70,9 +70,59 @@ You also get ten recovery codes. Keep them somewhere other than your phone.
 
 ### Stop the browser warning
 
+There are two ways. A [trusted web address](#use-a-trusted-web-address) works on every device at once, but needs a domain you own. Without one, trust each device by hand:
+
 Open your name and choose **Trust this device**. It has the certificate to download, steps for each kind of device, and a fingerprint to compare with the one the installer showed. You do this once per device.
 
 The certificate can only vouch for private addresses and local names, never for public websites. Give your server a fixed address. If the address changes, run the installer again.
+
+### Use a trusted web address
+
+With a name such as `viewpoint.example.com`, phones open Viewpoint without a warning and with nothing to install. Viewpoint gets a free certificate from [Let's Encrypt](https://letsencrypt.org). Nothing is opened to the internet: Let's Encrypt checks a record in your domain's public DNS and never connects to your server.
+
+You need a domain you own, and the server needs to reach the internet.
+
+**1. Get the certificate.** As an admin, open **Setup**, go to **Trusted web address** and enter the name. Then pick who runs the domain's public DNS:
+
+- **Cloudflare:** paste an API token with **Zone Read** and **DNS Edit**, limited to that one domain. Viewpoint adds the record, removes it again, and renews by itself.
+- **Another company:** Viewpoint shows a TXT record to add there by hand. You repeat this at every renewal. That's every two months today, and more often as Let's Encrypt [shortens its certificates](https://letsencrypt.org/2026/10/07/64-day-certs). Admins see a warning when it's time.
+
+**2. Point the name at your server.** Do this on the DNS server your staff Wi-Fi uses. On a FortiGate, with your own domain, address and interface name:
+
+```
+config system dns-database
+    edit "viewpoint"
+        set domain "example.com"
+        set type primary
+        set view shadow
+        set authoritative disable
+        config dns-entry
+            edit 1
+                set type A
+                set hostname "viewpoint"
+                set ip 192.168.1.20
+            next
+        end
+    next
+end
+config system dns-server
+    edit "staff-wifi"
+        set mode recursive
+    next
+end
+```
+
+Keep `authoritative disable`. Without it, everything else on your domain, such as your website, stops opening on that network. Devices must also use the FortiGate as their DNS server, which you set in that network's DHCP settings.
+
+**3. Leave out the port, if you like.** The address is `https://viewpoint.example.com:8080` until you run the installer again with `--port 443`. Then it's `https://viewpoint.example.com`.
+
+Good to know:
+
+- People sign in again at the new address, and shared tablets need approving again.
+- The old address keeps working, with its warning.
+- The name appears in public certificate lists. Your server's address doesn't.
+- If the FortiGate inspects encrypted traffic, exempt `acme-v02.api.letsencrypt.org` and `api.cloudflare.com` for this server.
+- If one phone can't open the name, turn off Private DNS, iCloud Private Relay or a VPN on it. Those skip the FortiGate.
 
 ### Reach it from outside (optional)
 
@@ -135,9 +185,10 @@ Working on the code, or pointing a coding agent at it? Read [CLAUDE.md](CLAUDE.m
 | `--port` or `PORT` | Port to use, 8080 by default |
 | `VIEWPOINT_DB` | Where the database file lives |
 | `VIEWPOINT_HOSTS` | Extra addresses or names for the certificate, separated by commas |
+| `VIEWPOINT_ACME` | Another ACME directory address for trusted certificates, such as a test server. Let's Encrypt by default. |
 | `VIEWPOINT_HTTPS=1` | Turns off Viewpoint's own encryption, for use behind a reverse proxy that already provides HTTPS. Make sure nothing else can reach the port. |
 
-Certificates and the key that protects two-step secrets are in `data/keys`. Back it up together with the database, and keep both private.
+Certificates, the Cloudflare token and the key that protects two-step secrets are in `data/keys`. Back it up together with the database, and keep both private.
 
 ### How it fits together
 
@@ -147,6 +198,7 @@ Certificates and the key that protects two-step secrets are in `data/keys`. Back
 - `src/server/auth.ts`: passwords, PINs, sessions, roles
 - `src/server/two-step.ts`: authenticator codes, recovery codes and who must use them
 - `src/server/tls.ts`: the certificates, and sending plain connections to HTTPS
+- `src/server/trusted.ts`: the public certificate for a real domain name. `acme.ts` talks to Let's Encrypt and `cloudflare.ts` adds the DNS record
 - `src/server/app.ts`: the web API and the live update stream
 - `src/web`: the React app
 

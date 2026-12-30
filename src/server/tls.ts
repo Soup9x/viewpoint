@@ -7,6 +7,7 @@ import { join } from 'node:path';
 
 /**
  * Viewpoint makes its own certificates, because no public authority issues them for private addresses.
+ * A real domain name can have a public one as well: see `trusted.ts`.
  *
  * The authority is created once per install and can only vouch for private addresses and local names.
  * That limit is part of the certificate, so a stolen key can't be used to imitate a real website.
@@ -70,6 +71,18 @@ function certificate(o: { subject: string; issuer: string; key: KeyObject; signe
   return new X509Certificate(seq(body, ECDSA_SHA256, bits(sign('sha256', body, o.signer))));
 }
 
+/** Asks a public authority for a certificate that covers one name. */
+export function certificateRequest(host: string, key: KeyObject): Buffer {
+  const names = extension('2.5.29.17', seq(der(0x82, Buffer.from(host))));
+  const body = seq(
+    integer(Buffer.from([0])),
+    seq(),
+    spki(key),
+    der(0xa0, seq(oid('1.2.840.113549.1.9.14'), der(0x31, seq(names)))),
+  );
+  return seq(body, ECDSA_SHA256, bits(sign('sha256', body, key)));
+}
+
 // ---- Which addresses it may vouch for ----
 
 const LOCAL_NAMES = ['localhost', 'viewpoint', 'local', 'lan', 'internal', 'home.arpa'];
@@ -93,6 +106,9 @@ const ipBytes = (ip: string) => {
 const mask = (size: number, prefix: number) =>
   Buffer.from(Array.from({ length: size }, (_, i) => (0xff00 >> Math.max(0, Math.min(8, prefix - i * 8))) & 0xff));
 
+/** A name that only means something inside a building, so no public authority will vouch for it. */
+export const isLocalName = (host: string) => LOCAL_NAMES.some((n) => host === n || host.endsWith(`.${n}`));
+
 /** Addresses and names a certificate can cover. Anything public is left out, because the authority isn't allowed to. */
 export function localHosts(wanted: string[]): string[] {
   const out = new Set(['localhost', 'viewpoint', '127.0.0.1', '::1']);
@@ -103,7 +119,7 @@ export function localHosts(wanted: string[]): string[] {
       if (!host.includes('%') && !host.includes('::ffff:') && local.check(host, family === 6 ? 'ipv6' : 'ipv4')) out.add(host);
     } else if (/^[a-z0-9-]{1,63}$/.test(host)) {
       out.add(`${host}.local`).add(`${host}.lan`);
-    } else if (/^[a-z0-9.-]{1,253}$/.test(host) && LOCAL_NAMES.some((n) => host.endsWith(`.${n}`))) {
+    } else if (/^[a-z0-9.-]{1,253}$/.test(host) && isLocalName(host)) {
       out.add(host);
     }
   }
@@ -121,10 +137,11 @@ export interface Certificates {
   fingerprint: string;
 }
 
-const pem = (key: KeyObject) => key.export({ type: 'pkcs8', format: 'pem' }) as string;
-const newKey = () => generateKeyPairSync('ec', { namedCurve: 'P-256' }).privateKey;
+export const pem = (key: KeyObject) => key.export({ type: 'pkcs8', format: 'pem' }) as string;
+export const newKey = () => generateKeyPairSync('ec', { namedCurve: 'P-256' }).privateKey;
 
-function save(file: string, text: string) {
+/** Replaces a private file in one step, so a power cut can't leave half of one. */
+export function save(file: string, text: string) {
   writeFileSync(`${file}.new`, text, { mode: 0o600 });
   renameSync(`${file}.new`, file);
 }

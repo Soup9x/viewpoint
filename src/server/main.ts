@@ -5,11 +5,12 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { buildApp } from './app.ts';
 import { Auth, seedRoles } from './auth.ts';
-import { openDb } from './db.ts';
+import { openDb, writeLog } from './db.ts';
 import { Simulator } from './devices.ts';
 import { Engine } from './engine.ts';
 import { DEMO_PASSWORD, DEMO_PIN, seedDemo, seedSite } from './seed.ts';
 import { loadCertificates, secureFront } from './tls.ts';
+import { Trusted } from './trusted.ts';
 import { openVault } from './vault.ts';
 
 const { values: args } = parseArgs({
@@ -41,6 +42,7 @@ const addresses = Object.values(networkInterfaces()).flatMap((list) => list ?? [
 const certificates = () =>
   loadCertificates(keys, [...(process.env.VIEWPOINT_HOSTS ?? '').split(','), hostname(), ...addresses.map((a) => a.address)]);
 const tls = encrypted ? certificates() : undefined;
+const trusted = tls && new Trusted({ dir: keys, log: (what, ok) => writeLog(db, null, what, ok) });
 
 const engine = new Engine(db, new Simulator(), { channels: args.channels });
 const { app, auth, setupCode } = await buildApp({
@@ -50,6 +52,7 @@ const { app, auth, setupCode } = await buildApp({
   webRoot: fileURLToPath(new URL('../../dist', import.meta.url)),
   behindHttps,
   ...(tls && { certificates: tls }),
+  ...(trusted && { trusted }),
   ...(!args.demo && { vault: openVault(keys) }),
 });
 
@@ -81,6 +84,7 @@ if (front) {
       console.error(err);
     }
   }, 12 * 3600_000);
+  trusted?.watch();
 } else {
   await app.listen({ port, host });
 }
@@ -108,6 +112,7 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   process.once(signal, async () => {
     clearInterval(poller);
     clearInterval(renewer);
+    trusted?.close();
     front?.close();
     await app.close();
     await engine.idle();

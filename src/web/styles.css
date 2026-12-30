@@ -230,7 +230,11 @@ span.fixture { pointer-events: none; }
 .fixture-door { background: none; border: 1px dashed #9298a4; }
 .fixture-door, .fixture-wall { overflow: visible; }
 .fixture-text { background: none; }
-.tablets { display: grid; gap: 12px; max-width: 560px; }
+.tablets, .address { display: grid; gap: 12px; max-width: 560px; }
+.address { margin-top: 28px; }
+.address form, .address details > * + * { display: grid; gap: 12px; }
+.address ol { list-style: decimal; padding-left: 1.4em; display: grid; gap: 6px; }
+.banner a { color: inherit; }
 
 /* Signing in */
 .gate { min-height: 100dvh; display: grid; place-items: center; padding: 24px 16px; background: var(--charcoal) url('/honeycomb.svg'); }

@@ -240,6 +240,26 @@ export interface SessionInfo {
   tablet: { name: string; people: { id: string; name: string }[] } | null;
   /** Lets a device trust the certificate Viewpoint made for itself. Null when it isn't using one. */
   certificate: { fingerprint: string } | null;
+  /** Tells an admin that the trusted certificate needs attention before it runs out. */
+  addressProblem: string | null;
+}
+
+/** How Viewpoint proves to Let's Encrypt that the bar owns the name. */
+export type DnsMethod = 'cloudflare' | 'manual';
+
+/** A real domain name for Viewpoint, with a certificate every device already trusts. */
+export interface TrustedAddress {
+  name: string | null;
+  method: DnsMethod;
+  hasToken: boolean;
+  /** Talking to Let's Encrypt right now. */
+  working: boolean;
+  /** When the certificate for this name runs out. Null until there is one. */
+  validUntil: number | null;
+  renewFrom: number | null;
+  /** The DNS record someone has to add by hand. */
+  record: { name: string; value: string } | null;
+  problem: string | null;
 }
 
 export interface UserRow {
