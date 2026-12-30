@@ -84,7 +84,7 @@ export class Engine {
   private screens = new Map<string, Screen>();
   private areas: Area[] = [];
   private fixtures: Fixture[] = [];
-  private picture: PlanPicture | null = null;
+  private planPicture: PlanPicture | null = null;
   private batches = new Map<string, Batch>();
   private listeners = new Set<() => void>();
 
@@ -111,7 +111,7 @@ export class Engine {
     const old = this.screens;
     this.areas = all('SELECT * FROM areas ORDER BY y, x') as unknown as Area[];
     this.fixtures = all('SELECT id, kind, label, x, y, w, h FROM fixtures ORDER BY sort') as unknown as Fixture[];
-    this.picture = JSON.parse(getSetting(this.db, 'planPicture') ?? 'null') as PlanPicture | null;
+    this.planPicture = JSON.parse(getSetting(this.db, 'planPicture') ?? 'null') as PlanPicture | null;
     const tvs = all('SELECT * FROM tvs ORDER BY sort');
     const boxes = all('SELECT * FROM boxes ORDER BY sort');
     this.screens = new Map(
@@ -169,7 +169,7 @@ export class Engine {
 
   /** The floor plan picture, if this person may see it. */
   pictureFor(actor: Actor): PlanPicture | null {
-    return this.picture?.shown || actor.permissions.includes('layout.edit') ? this.picture : null;
+    return this.planPicture?.shown || actor.permissions.includes('layout.edit') ? this.planPicture : null;
   }
 
   private areaAllowed(actor: Actor, screen: Screen) {
