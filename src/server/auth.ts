@@ -61,7 +61,6 @@ interface RoleRecord {
   rank: number;
   permissions: string;
   area_scoped: number;
-  builtin: number;
 }
 
 export const toRole = (r: RoleRecord): Role => ({
@@ -70,7 +69,6 @@ export const toRole = (r: RoleRecord): Role => ({
   rank: r.rank,
   permissions: r.id === 'admin' ? [...ALL_PERMISSIONS] : (JSON.parse(r.permissions) as Permission[]),
   areaScoped: r.area_scoped === 1,
-  builtin: r.builtin === 1,
 });
 
 export const listRoles = (db: Db): Role[] =>
@@ -85,13 +83,9 @@ export function getRole(db: Db, id: string): Role {
 export const getUser = (db: Db, id: string) =>
   db.prepare('SELECT * FROM users WHERE id = ?').get(id) as unknown as UserRecord | undefined;
 
+/** Admin is the only role every install has. It can't be edited or deleted. */
 export function seedRoles(db: Db) {
-  const add = db.prepare('INSERT OR IGNORE INTO roles VALUES (?, ?, ?, ?, ?, 1)');
-  const shift: Permission[] = ['screens.change', 'screens.power', 'group.control', 'presets.use'];
-  add.run('admin', 'Admin', 100, '[]', 0);
-  add.run('manager', 'Manager', 50, JSON.stringify([...shift, 'presets.edit', 'log.view', 'users.manage']), 0);
-  add.run('shift-lead', 'Shift lead', 30, JSON.stringify(shift), 0);
-  add.run('staff', 'Staff', 10, JSON.stringify(['screens.change']), 1);
+  db.exec("INSERT OR IGNORE INTO roles VALUES ('admin', 'Admin', 100, '[]', 0, 1)");
 }
 
 function permissionsOf(user: UserRecord, role: Role): Permission[] {

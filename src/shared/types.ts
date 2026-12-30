@@ -201,8 +201,20 @@ export interface Role {
   permissions: Permission[];
   /** Limits people in this role to the areas set on their account. */
   areaScoped: boolean;
-  builtin: boolean;
 }
+
+/** Starting points an admin can pick from when creating a role. A new install has only Admin. */
+export const ROLE_TEMPLATES: Role[] = [
+  {
+    id: 'manager', name: 'Manager', rank: 50, areaScoped: false,
+    permissions: ['screens.change', 'screens.power', 'group.control', 'presets.use', 'presets.edit', 'log.view', 'users.manage'],
+  },
+  {
+    id: 'shift-lead', name: 'Shift lead', rank: 30, areaScoped: false,
+    permissions: ['screens.change', 'screens.power', 'group.control', 'presets.use'],
+  },
+  { id: 'staff', name: 'Staff', rank: 10, areaScoped: true, permissions: ['screens.change'] },
+];
 
 export interface Me {
   id: string;
