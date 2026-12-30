@@ -29,12 +29,13 @@
 .tiles dt { color: var(--muted); font-weight: 600; font-size: 0.875rem; }
 .tiles dd { margin: 0; font-size: 0.8125rem; }
 .tiles dt + dd { margin: 4px 0; font-size: 1.5rem; font-weight: 650; }
-meter { display: block; width: 100%; height: 8px; margin: 4px 0 6px; border: 0; border-radius: 4px; background: #4a3527; }
-meter::-webkit-meter-inner-element { display: block; }
+meter { display: block; width: 100%; height: 8px; margin: 4px 0 6px; border: 0; border-radius: 4px; background: none; }
+meter::-webkit-meter-inner-element { display: block; height: 8px; }
 meter::-webkit-meter-bar { height: 8px; border: 0; border-radius: 4px; background: #4a3527; }
-meter::-webkit-meter-optimum-value { border-radius: 4px; background: var(--orange); }
-meter::-webkit-meter-suboptimum-value { border-radius: 4px; background: var(--warn); }
-meter::-webkit-meter-even-less-good-value { border-radius: 4px; background: var(--bad); }
+meter::-webkit-meter-optimum-value { height: 100%; border-radius: 4px; background: var(--orange); }
+meter::-webkit-meter-suboptimum-value { height: 100%; border-radius: 4px; background: var(--warn); }
+meter::-webkit-meter-even-less-good-value { height: 100%; border-radius: 4px; background: var(--bad); }
+@supports (-moz-appearance: none) { meter { appearance: none; background: #4a3527; } }
 meter::-moz-meter-bar { border-radius: 4px; background: var(--orange); }
 
 .console .page-head h2 { margin-right: auto; }
