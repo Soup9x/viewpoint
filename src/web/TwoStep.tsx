@@ -4,14 +4,14 @@ import type { Role } from '../shared/types.ts';
 import { ApiError, api } from './api.ts';
 import { Check, Field, useAction } from './ui.tsx';
 
-function QrCode({ text }: { text: string }) {
+export function QrCode({ text, label }: { text: string; label: string }) {
   const { size, path } = useMemo(() => {
     const qr = encode(text, { ecc: 'M', border: 3 });
     const dots = qr.data.flatMap((row, y) => row.flatMap((on, x) => (on ? [`M${x} ${y}h1v1h-1z`] : [])));
     return { size: qr.size, path: dots.join('') };
   }, [text]);
   return (
-    <svg className="qr" viewBox={`0 0 ${size} ${size}`} role="img" aria-label="QR code for your authenticator app" shapeRendering="crispEdges">
+    <svg className="qr" viewBox={`0 0 ${size} ${size}`} role="img" aria-label={label} shapeRendering="crispEdges">
       <rect width={size} height={size} fill="#fff" />
       <path d={path} fill="#000" />
     </svg>
@@ -103,7 +103,7 @@ export function TwoStepSetup({ onDone }: { onDone: () => void }) {
     return (
       <form className="two-step" onSubmit={(e) => { e.preventDefault(); void run(confirm); }}>
         <p>Scan this with your authenticator app.</p>
-        <QrCode text={setup.link} />
+        <QrCode text={setup.link} label="QR code for your authenticator app" />
         <a className="button" href={setup.link}>Open my authenticator app on this device</a>
         <details>
           <summary>Can't scan it?</summary>

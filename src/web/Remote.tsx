@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { BOX_LABEL, type Area, type BoxKind, type Change, type ScreenView } from '../shared/types.ts';
 import { isGuess, isOn, List, Plan, PresetStrip, usePhone, type TileProps } from './Tvs.tsx';
 import { Icon, useApp } from './ui.tsx';
@@ -38,23 +38,43 @@ export function Remote() {
   const own = snapshot.screens.filter(mine);
   const everything = own.length > 0 && own.every((s) => ids.has(s.id));
 
-  return (
-    <div className="tvs">
-      <section className="stage" aria-label="TVs">
-        <div className="strip">
-          {own.length > 1 && (
-            <button type="button" className="select-all" aria-pressed={everything} onClick={() => toggleAll(own)}>
-              {everything ? 'Clear all' : 'Select all'}
-            </button>
-          )}
-          {phone ? (
+  // The remote covers the bottom of a phone, so keep the TV that opened it in sight.
+  const only = ids.size === 1;
+  useEffect(() => {
+    if (!phone || !only) return;
+    const tile = document.querySelector('.tile.active')?.getBoundingClientRect();
+    const dock = document.querySelector('.dock')?.getBoundingClientRect();
+    if (tile && dock && tile.bottom + 12 > dock.top) scrollBy({ top: tile.bottom + 12 - dock.top });
+  }, [phone, only]);
+
+  const selectAll = own.length > 1 && (
+    <button type="button" className="select-all" aria-pressed={everything} onClick={() => toggleAll(own)}>
+      {everything ? 'Clear all' : 'Select all'}
+    </button>
+  );
+
+  if (phone) {
+    return (
+      <div className="tvs">
+        <section className="stage" aria-label="TVs">
+          <Overview action={selectAll} />
+          {snapshot.screens.length > 0 && (
             <div className="segmented" role="group" aria-label="View">
               <button type="button" aria-pressed={!map} onClick={() => showMap(false)}>List</button>
               <button type="button" aria-pressed={map} onClick={() => showMap(true)}>Map</button>
             </div>
-          ) : <PresetStrip />}
-        </div>
-        {phone && !map ? <List {...tiles} /> : <Plan {...tiles} />}
+          )}
+          {map ? <Plan {...tiles} /> : <List {...tiles} />}
+        </section>
+        {chosen.length > 0 && <aside className="rail dock" aria-label="Remote"><Panel chosen={chosen} onClear={() => setIds(new Set())} /></aside>}
+      </div>
+    );
+  }
+  return (
+    <div className="tvs">
+      <section className="stage" aria-label="TVs">
+        <div className="strip">{selectAll}<PresetStrip /></div>
+        <Plan {...tiles} />
       </section>
       <aside className={chosen.length ? 'rail dock' : 'rail dock empty'} aria-label="Remote">
         {chosen.length ? <Panel chosen={chosen} onClear={() => setIds(new Set())} /> : <Overview />}
@@ -63,7 +83,8 @@ export function Remote() {
   );
 }
 
-function Overview() {
+/** How many TVs are on, and which ones need attention. Phones put a button beside it instead of the how-to. */
+function Overview({ action }: { action?: ReactNode }) {
   const { snapshot } = useApp();
   const tvs = snapshot.screens.flatMap((s) => s.tvs);
   if (!tvs.length) {
@@ -77,9 +98,12 @@ function Overview() {
   const trouble = snapshot.screens.filter((s) => s.error || s.tvs.some((t) => !t.online));
   return (
     <div className="rail-head">
-      <h2>{tvs.filter((t) => t.power).length} of {tvs.length} TVs on</h2>
-      <p className="muted">Tap one or more TVs, or a room name, to turn them on or off or switch their input.</p>
-      {trouble.length > 0 && <p className="note bad"><Icon name="alert" />Not answering: {trouble.map((s) => s.name).join(', ')}</p>}
+      <div className="controls-title">
+        <h2>{tvs.filter((t) => t.power).length} of {tvs.length} TVs on</h2>
+        {action}
+      </div>
+      {action === undefined && <p className="muted">Tap one or more TVs, or a room name, to turn them on or off or switch their input.</p>}
+      {trouble.length > 0 && <p className="note bad"><Icon name="alert" />Check: {trouble.map((s) => s.name).join(', ')}</p>}
     </div>
   );
 }
@@ -105,7 +129,7 @@ function Panel({ chosen, onClear }: { chosen: ScreenView[]; onClear: () => void 
       </div>
       {!one && <p className="muted names">{chosen.map((s) => s.name).join(', ')}</p>}
       {one && (one.error || one.tvs.some((t) => !t.online)) && (
-        <p className="note bad"><Icon name="alert" />{one.error ?? 'This TV is not answering'}. Check that it has power and a network connection, or use its own remote.</p>
+        <p className="note bad"><Icon name="alert" />{one.error ?? 'This TV is not answering'}. {!one.error || one.error.startsWith('No answer') ? 'Check that it has power and a network connection, or use its own remote.' : 'Try again, or use its own remote.'}</p>
       )}
       {!powerable.length && !switchable.length ? (
         <p className="muted">You can look, but your role can't change {one ? 'this TV' : 'these TVs'}.</p>
@@ -155,7 +179,7 @@ function Panel({ chosen, onClear }: { chosen: ScreenView[]; onClear: () => void 
             })}
           </div>
           {switchable.some((s) => !isOn(s)) && <p className="note">Switching the input also turns on TVs that are off.</p>}
-          {one && isOn(one) && isGuess(one) && <p className="note">{one.tvs.some((t) => t.control === 'ir') ? "This TV uses infrared, which can't report back." : "This TV hasn't reported back yet."} You're seeing the last thing Viewpoint sent.</p>}
+          {one && isOn(one) && isGuess(one) && <p className="note guess-note">{one.tvs.some((t) => t.control === 'ir') ? "This TV uses infrared, which can't report back." : "This TV hasn't reported back yet."} You're seeing the last thing Viewpoint sent.</p>}
           {chosen.some((s) => s.houseAudio) && <p className="note"><Icon name="speaker" />{one ? 'This' : chosen.find((s) => s.houseAudio)!.name} can feed the speakers around the building.</p>}
         </>
       )}

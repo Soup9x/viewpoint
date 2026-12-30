@@ -20,7 +20,8 @@ interface Pick {
   options: { kind: BoxKind; contentId: string; label: string }[];
 }
 
-const phoneQuery = matchMedia('(max-width: 719px)');
+/** Phones, upright or sideways. Keep it the same as the phone rules in styles.css. */
+const phoneQuery = matchMedia('(max-width: 719px), (max-width: 1023px) and (max-height: 500px)');
 export const usePhone = () =>
   useSyncExternalStore(
     (fn) => {
@@ -271,7 +272,7 @@ export function List(p: TileProps) {
           <section key={a.id}>
             <div className="list-head">
               <h2>{a.name}</h2>
-              {p.pickArea?.(a) && <button type="button" onClick={() => p.onArea(a)}>All in {a.name}</button>}
+              {p.pickArea?.(a) && <button type="button" aria-label={`All in ${a.name}`} onClick={() => p.onArea(a)}>All</button>}
             </div>
             <div className="list-tiles">{screens.map((s) => <Tile key={s.id} screen={s} {...p} />)}</div>
           </section>
