@@ -1,18 +1,25 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ALL_PERMISSIONS, PERMISSIONS, ROLE_TEMPLATES, type Permission, type Role, type UserRow } from '../shared/types.ts';
 import { api } from './api.ts';
+import { TwoStepPolicy } from './TwoStep.tsx';
 import { Check, Dialog, Field, useAction, useApp } from './ui.tsx';
+
+interface PeopleData {
+  users: UserRow[];
+  roles: Role[];
+  twoStepFor: 'all' | string[];
+}
 
 export function People() {
   const { me, snapshot, notify, refreshSession } = useApp();
-  const [data, setData] = useState<{ users: UserRow[]; roles: Role[] } | null>(null);
+  const [data, setData] = useState<PeopleData | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [user, setUser] = useState<UserRow | 'new' | null>(null);
   const [role, setRole] = useState<Role | 'new' | null>(null);
   const load = useCallback(() => {
-    api<{ users: UserRow[]; roles: Role[] }>('GET', '/api/users').then((d) => { setData(d); setError(null); }, (e: Error) => setError(e.message));
+    api<PeopleData>('GET', '/api/users').then((d) => { setData(d); setError(null); }, (e: Error) => setError(e.message));
   }, []);
-  useEffect(load, [load]);
+  useEffect(load, [load, me.twoStep]);
   const done = (text: string) => { setUser(null); setRole(null); notify(text); load(); refreshSession(); };
 
   if (!data) return <div className="narrow"><h1>People</h1>{error && <p className="error">{error}</p>}</div>;
@@ -41,7 +48,7 @@ export function People() {
             <li key={u.id} className={u.active ? 'card' : 'card faded'}>
               <div>
                 <h2>{u.name}</h2>
-                <p className="muted">{u.active ? r.name : 'Account turned off'}{u.active && r.areaScoped ? `, ${areas.join(' and ') || 'no areas yet'}` : ''}</p>
+                <p className="muted">{u.active ? r.name : 'Account turned off'}{u.active && r.areaScoped ? `, ${areas.join(' and ') || 'no areas yet'}` : ''}{u.active && u.twoStep ? '. Two-step sign-in on' : ''}</p>
               </div>
               {canEdit(u) && <button type="button" onClick={() => setUser(u)}>Edit</button>}
             </li>
@@ -64,6 +71,7 @@ export function People() {
           </ul>
         </>
       )}
+      {me.roleId === 'admin' && <TwoStepPolicy key={JSON.stringify(data.twoStepFor)} roles={data.roles} requiredFor={data.twoStepFor} onDone={done} />}
       {user && <UserForm user={user === 'new' ? null : user} roles={data.roles} onDone={done} onClose={() => setUser(null)} />}
       {role && <RoleForm role={role === 'new' ? null : role} onDone={done} onClose={() => setRole(null)} />}
     </div>
@@ -132,6 +140,12 @@ function UserForm({ user, roles, onDone, onClose }: { user: UserRow | null; role
             <p className="muted">Starts from the {role.name} role. Changes here affect only this person.</p>
             {ALL_PERMISSIONS.filter((p) => admin || me.permissions.includes(p)).map((p) => <Check key={p} label={PERMISSIONS[p]} checked={has(p)} onChange={(on) => toggle(p, on)} />)}
           </details>
+        )}
+        {user?.twoStep && !self && (me.roleId === 'admin' || user.roleId !== 'admin') && (
+          <div>
+            <button type="button" disabled={busy} onClick={() => void run(() => api('DELETE', `/api/users/${user.id}/two-step`).then(() => onDone(`${user.name} can sign in without a code and set it up again.`)))}>Reset two-step sign-in</button>
+            <p className="muted">For a lost phone. Make sure it's really {user.name} asking.</p>
+          </div>
         )}
         {note}
         <footer>

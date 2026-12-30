@@ -1,6 +1,8 @@
 import { useState, type FormEvent, type ReactNode } from 'react';
 import type { SessionInfo } from '../shared/types.ts';
 import { api } from './api.ts';
+import { TrustDevice } from './TrustDevice.tsx';
+import { CodeStep, TwoStepSetup } from './TwoStep.tsx';
 import { Field, Icon, useAction } from './ui.tsx';
 
 const Card = ({ title, children }: { title: string; children: ReactNode }) => (
@@ -49,6 +51,8 @@ export function SignIn({ session, onDone }: { session: SessionInfo; onDone: () =
   const [mode, setMode] = useState<'pin' | 'password'>(people.length ? 'pin' : 'password');
   const [person, setPerson] = useState<{ id: string; name: string } | null>(null);
   const [pin, setPin] = useState('');
+  const [ticket, setTicket] = useState<string | null>(null);
+  const [trusting, setTrusting] = useState(false);
   const { busy, note, run } = useAction();
 
   if (mode === 'pin' && !person) {
@@ -97,9 +101,18 @@ export function SignIn({ session, onDone }: { session: SessionInfo; onDone: () =
       </Card>
     );
   }
+  if (ticket) return <Card title="Enter your code"><CodeStep ticket={ticket} onDone={onDone} onBack={() => setTicket(null)} /></Card>;
+  if (trusting && session.certificate) {
+    return (
+      <Card title="Trust this device">
+        <TrustDevice fingerprint={session.certificate.fingerprint} />
+        <button type="button" className="link" onClick={() => setTrusting(false)}>Back to sign in</button>
+      </Card>
+    );
+  }
   return (
     <Card title={`Sign in to ${session.siteName}`}>
-      <form onSubmit={(e) => { const v = values(e); void run(() => api('POST', '/api/login', v).then(onDone)); }}>
+      <form onSubmit={(e) => { const v = values(e); void run(() => api<{ ticket?: string }>('POST', '/api/login', v).then((r) => (r.ticket ? setTicket(r.ticket) : onDone()))); }}>
         <Field label="Username"><input name="username" autoComplete="username" autoCapitalize="none" autoCorrect="off" required autoFocus /></Field>
         <Field label="Password"><input name="password" type="password" autoComplete="current-password" required /></Field>
         {note}
@@ -109,6 +122,7 @@ export function SignIn({ session, onDone }: { session: SessionInfo; onDone: () =
         <p className="demo-note">Demo accounts: <b>admin</b>, <b>manager</b>, <b>shift</b>, <b>staff</b>. The password is <b>viewpoint-demo</b>.</p>
       )}
       {people.length > 0 && <button type="button" className="link" onClick={() => setMode('pin')}>Use a PIN instead</button>}
+      {session.certificate && <button type="button" className="link" onClick={() => setTrusting(true)}>Browser says this isn't secure?</button>}
     </Card>
   );
 }
@@ -129,4 +143,12 @@ export function PasswordForm({ onDone }: { onDone: () => void }) {
 
 export const ForcedPassword = ({ onDone }: { onDone: () => void }) => (
   <Card title="Choose your own password"><PasswordForm onDone={onDone} /></Card>
+);
+
+export const ForcedTwoStep = ({ onDone }: { onDone: () => void }) => (
+  <Card title="Set up two-step sign-in">
+    <p className="muted">Your admin requires this. It takes about a minute.</p>
+    <TwoStepSetup onDone={onDone} />
+    <button type="button" className="link" onClick={() => void api('POST', '/api/logout').finally(onDone)}>Sign out</button>
+  </Card>
 );

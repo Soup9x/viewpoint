@@ -4,8 +4,8 @@
 
 | Phase | What it adds | Needs first |
 | --- | --- | --- |
-| 1. App with simulated TVs | Power, inputs, layout drawing, accounts, roles, presets, activity log | Built, in trial |
-| 2. Pilot | Real power and input control on one TV of each brand, plus HTTPS | TV models, a server, a device network |
+| 1. App with simulated TVs | Power, inputs, layout drawing, accounts, roles, presets, activity log, encrypted sign-ins, two-step sign-in | Built, in trial |
+| 2. Pilot | Real power and input control on one TV of each brand | TV models, a server, a device network |
 | 3. Launch | Power and inputs for every standalone TV, and power for the shared group | Any infrared hardware the pilot calls for |
 | 4. Channels and events | DIRECTV channels and EverPass events | DIRECTV's written permission, EverPass API access |
 | 5. Shared group and extras | Input switching for a group of TVs fed by one switch or matrix, Roku by infrared, sound | Equipment models |
@@ -14,12 +14,16 @@
 ## Known gaps
 
 - No real device drivers. `Simulator` in `src/server/devices.ts` stands in for everything.
-- No HTTPS. Sign-ins travel unencrypted, so use it only on a trusted network and with throwaway passwords.
+- Each device warns about the certificate until someone installs it there. A real domain name would avoid that.
+- If the server's address changes, the installer has to run again to put the new one in the certificate.
+- The Cloudflare tunnel rules are tested with made-up requests, not with a real tunnel. The installer doesn't set one up.
+- Two-step sign-in uses authenticator apps. Passkeys resist fake sign-in pages better, but they need a real domain name.
 - No scheduled backup. The installer makes a copy only before an update.
 - The shared group's input is simulated as if its TVs switch it. In reality a switch or matrix in front of them probably does.
 - Channel listings and games are made up.
 - The installer was tested on a real Docker daemon, not yet on an Ubuntu Server machine.
-- Without HTTPS, Android won't install Viewpoint as a full-screen app ([Chrome's rules](https://web.dev/articles/install-criteria)), and no phone can show a friendly page when the server can't be reached. iPhones can [add it as a web app](https://www.macrumors.com/how-to/save-safari-bookmark-web-app-iphone-home-screen/) now.
+- Adding Viewpoint to the Home Screen hasn't been tried on real phones with its own certificate. Android needs [trusted HTTPS](https://web.dev/articles/install-criteria) to install it as a full-screen app, so it may only make a shortcut. iPhones can [add any site as a web app](https://www.macrumors.com/how-to/save-safari-bookmark-web-app-iphone-home-screen/).
+- A phone that can't reach the server shows the browser's own error page. A service worker could show a friendlier one, once the certificate is trusted.
 - Screens were tested in Chromium at phone, tablet and computer sizes, not on real phones or iPads.
 
 ## Phone app
@@ -28,9 +32,15 @@ Viewpoint on a phone is the same web app, added to the Home Screen. A store app 
 
 Keep phone screens simple: a TV's name and what it shows, and the few buttons staff use every shift. Setup details such as HDMI ports stay on bigger screens.
 
+## Reaching it from outside
+
+Viewpoint is never opened to the internet directly. A Cloudflare tunnel is an optional way to reach it from home. Requests that come through one carry the `CF-Connecting-IP` header, and `src/server/app.ts` treats those as outside: two-step sign-in is needed, and first setup, PINs and tablet approval are refused. Anyone on the bar's network could add that header, but it only puts them under the stricter rules. Never use it to give someone more access.
+
 ## Good review targets
 
 - Sign-in, PIN lockout, sessions and role checks: `src/server/auth.ts`, `src/server/app.ts`
+- Two-step sign-in: `src/server/two-step.ts`
+- Certificates, written out byte by byte: `src/server/tls.ts`
 - Undo, presets, queueing and polling when two people act at once: `src/server/engine.ts`
 - Update and rollback: `deploy/install.sh`
 

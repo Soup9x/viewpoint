@@ -6,10 +6,12 @@ import { useLive } from './live.ts';
 import { People } from './People.tsx';
 import { Presets } from './Presets.tsx';
 import { SetupPage } from './SetupPage.tsx';
-import { ForcedPassword, PasswordForm, Setup, SignIn } from './SignIn.tsx';
+import { ForcedPassword, ForcedTwoStep, PasswordForm, Setup, SignIn } from './SignIn.tsx';
 import { OnPhone } from './Phone.tsx';
 import { Remote } from './Remote.tsx';
+import { TrustDevice } from './TrustDevice.tsx';
 import { Channels } from './Tvs.tsx';
+import { TwoStepManage, TwoStepSetup } from './TwoStep.tsx';
 import { Ctx, Dialog, Field, Icon, useAction, useCommands, type IconName } from './ui.tsx';
 
 type Page = 'tvs' | 'games' | 'presets' | 'activity' | 'people' | 'setup';
@@ -45,10 +47,11 @@ export function App() {
   if (session.needsSetup) return <Setup onDone={refresh} />;
   if (!session.me) return <SignIn session={session} onDone={refresh} />;
   if (session.me.mustChangePassword) return <ForcedPassword onDone={refresh} />;
-  return <Shell key={session.me.id} me={session.me} onTablet={session.tablet !== null} refresh={refresh} />;
+  if (session.me.mustSetUpTwoStep) return <ForcedTwoStep onDone={refresh} />;
+  return <Shell key={session.me.id} me={session.me} onTablet={session.tablet !== null} fingerprint={session.certificate?.fingerprint ?? null} refresh={refresh} />;
 }
 
-function Shell({ me, onTablet, refresh }: { me: Me; onTablet: boolean; refresh: () => void }) {
+function Shell({ me, onTablet, fingerprint, refresh }: { me: Me; onTablet: boolean; fingerprint: string | null; refresh: () => void }) {
   const { snapshot, connected } = useLive(refresh);
   const { command, notify, layer } = useCommands();
   const [page, setPage] = useState(pageFromHash);
@@ -134,23 +137,25 @@ function Shell({ me, onTablet, refresh }: { me: Me; onTablet: boolean; refresh: 
             {pages.filter((p) => p.icon === 'more').map((p) => link(p))}
             <button type="button" onClick={() => setOnPhone(true)}>Open on a phone</button>
           </nav>
-          <Account me={me} notify={(t) => { setMenu(false); notify(t); refresh(); }} />
+          <Account me={me} fingerprint={fingerprint} notify={(t) => { setMenu(false); notify(t); refresh(); }} />
           <footer>
             <button type="button" className="big" onClick={() => void signOut()}>{onTablet ? 'Switch person' : 'Sign out'}</button>
           </footer>
         </Dialog>
       )}
-      {onPhone && <OnPhone onClose={() => setOnPhone(false)} />}
+      {onPhone && <OnPhone ownCertificate={fingerprint !== null} onClose={() => setOnPhone(false)} />}
     </Ctx>
   );
 }
 
-function Account({ me, notify }: { me: Me; notify: (text: string) => void }) {
-  const [open, setOpen] = useState<'password' | 'pin' | null>(null);
+function Account({ me, fingerprint, notify }: { me: Me; fingerprint: string | null; notify: (text: string) => void }) {
+  const [open, setOpen] = useState<'password' | 'pin' | 'two-step' | 'trust' | null>(null);
   const [pin, setPin] = useState('');
   const { busy, note, run } = useAction();
   if (me.via === 'pin') return <p className="muted">Sign in with your password to change it or your PIN.</p>;
   if (open === 'password') return <PasswordForm onDone={() => notify('Password saved. Other devices were signed out.')} />;
+  if (open === 'trust' && fingerprint) return <TrustDevice fingerprint={fingerprint} />;
+  if (open === 'two-step') return me.twoStep ? <TwoStepManage onDone={notify} /> : <TwoStepSetup onDone={() => notify('Two-step sign-in is on.')} />;
   if (open === 'pin') {
     return (
       <form onSubmit={(e) => { e.preventDefault(); void run(() => api('POST', '/api/me/pin', { pin }).then(() => notify('PIN saved.'))); }}>
@@ -163,9 +168,11 @@ function Account({ me, notify }: { me: Me; notify: (text: string) => void }) {
     );
   }
   return (
-    <div className="row">
+    <div className="add-row">
       <button type="button" onClick={() => setOpen('password')}>Change password</button>
       <button type="button" onClick={() => setOpen('pin')}>{me.hasPin ? 'Change PIN' : 'Set a PIN'}</button>
+      <button type="button" onClick={() => setOpen('two-step')}>{me.twoStep ? 'Two-step sign-in: on' : 'Turn on two-step sign-in'}</button>
+      {fingerprint && <button type="button" onClick={() => setOpen('trust')}>Trust this device</button>}
     </div>
   );
 }
