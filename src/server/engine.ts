@@ -28,6 +28,8 @@ interface Tv {
   control: Control;
   power: boolean;
   input: number;
+  /** Where commands still on their way will leave it. Null when nothing is on its way. */
+  aim: { power: boolean; input: number } | null;
   online: boolean;
   driver: TvDriver;
 }
@@ -38,6 +40,7 @@ interface Box {
   input: number;
   control: Control;
   contentId: string | null;
+  aim: { contentId: string | null } | null;
   online: boolean;
   driver: BoxDriver;
 }
@@ -74,6 +77,9 @@ interface Plan {
   box: Box | null;
   contentId: string | null;
 }
+
+/** What a device is heading for: checks made while a command is on its way must not use the old state. */
+const ahead = <S,>(device: S & { aim: S | null }): S => device.aim ?? device;
 
 export class Engine {
   readonly sim: Simulator;
@@ -115,49 +121,50 @@ export class Engine {
       all('SELECT * FROM screens ORDER BY y, x').map((r) => {
         const id = r.id as string;
         const prev = old.get(id);
-        const screen: Screen = {
-          id,
-          name: r.name as string,
-          areaId: r.area_id as string,
-          x: r.x as number,
-          y: r.y as number,
-          kind: r.kind as ScreenKind,
-          houseAudio: r.house_audio === 1,
-          version: (prev?.version ?? 0) + 1,
-          pending: 0,
-          error: null,
-          queue: prev?.queue ?? Promise.resolve(),
-          tvs: tvs
-            .filter((t) => t.screen_id === id)
-            .map((t) => {
-              const control = t.control as Control;
-              const known = { power: t.power === 1, input: t.input as number };
-              return {
-                id: t.id as string,
-                name: t.name as string,
-                brand: t.brand as Brand,
-                control,
-                ...known,
-                online: true,
-                driver: this.sim.tv(t.id as string, control, known),
-              };
-            }),
-          boxes: boxes
-            .filter((b) => b.screen_id === id)
-            .map((b) => {
-              const control = b.control as Control;
-              const contentId = b.content_id as string | null;
-              return {
-                id: b.id as string,
-                kind: b.kind as BoxKind,
-                input: b.input as number,
-                control,
-                contentId,
-                online: true,
-                driver: this.sim.box(b.id as string, control, { contentId }),
-              };
-            }),
+        // Devices keep their identity, so a command that is on its way still lands on the right one.
+        const screen: Screen = prev ?? {
+          id, name: '', areaId: '', x: 0, y: 0, kind: 'single', houseAudio: false,
+          version: 0, pending: 0, error: null, queue: Promise.resolve(), tvs: [], boxes: [],
         };
+        screen.name = r.name as string;
+        screen.areaId = r.area_id as string;
+        screen.x = r.x as number;
+        screen.y = r.y as number;
+        screen.kind = r.kind as ScreenKind;
+        screen.houseAudio = r.house_audio === 1;
+        screen.version++;
+        screen.tvs = tvs
+          .filter((t) => t.screen_id === id)
+          .map((t) => {
+            const tvId = t.id as string;
+            const control = t.control as Control;
+            const known = screen.tvs.find((x) => x.id === tvId) ?? {
+              power: t.power === 1, input: t.input as number, aim: null, online: true,
+            };
+            return Object.assign(known, {
+              id: tvId,
+              name: t.name as string,
+              brand: t.brand as Brand,
+              control,
+              driver: this.sim.tv(tvId, control, { power: known.power, input: known.input }),
+            });
+          });
+        screen.boxes = boxes
+          .filter((b) => b.screen_id === id)
+          .map((b) => {
+            const boxId = b.id as string;
+            const control = b.control as Control;
+            const known = screen.boxes.find((x) => x.id === boxId) ?? {
+              contentId: b.content_id as string | null, aim: null, online: true,
+            };
+            return Object.assign(known, {
+              id: boxId,
+              kind: b.kind as BoxKind,
+              input: b.input as number,
+              control,
+              driver: this.sim.box(boxId, control, { contentId: known.contentId }),
+            });
+          });
         return [id, screen];
       }),
     );
@@ -176,19 +183,20 @@ export class Engine {
     );
   }
 
-  private activeBox(screen: Screen): Box | null {
+  private activeBox(screen: Screen, state: (tv: Tv) => { power: boolean; input: number } = (tv) => tv): Box | null {
     // A group shares one feed, so any of its TVs answers for all of them.
-    const tv = screen.tvs.find((t) => t.power) ?? screen.tvs[0];
+    const tvs = screen.tvs.map(state);
+    const tv = tvs.find((t) => t.power) ?? tvs[0];
     return screen.boxes.find((b) => b.input === tv?.input) ?? null;
   }
 
   private capture(screen: Screen): PresetItem {
-    const box = this.activeBox(screen);
+    const box = this.activeBox(screen, ahead);
     return {
       screenId: screen.id,
-      on: screen.tvs.filter((t) => t.power).map((t) => t.id),
+      on: screen.tvs.filter((t) => ahead(t).power).map((t) => t.id),
       boxId: box?.id ?? null,
-      contentId: box?.contentId ?? null,
+      contentId: box ? ahead(box).contentId : null,
     };
   }
 
@@ -292,7 +300,7 @@ export class Engine {
     let power: Plan['power'] = [];
     if (change.power !== undefined) {
       power = targets.map((tv) => ({ tv, on: change.power! }));
-    } else if (wantsPicture && screen.tvs.every((t) => !t.power)) {
+    } else if (wantsPicture && screen.tvs.every((t) => !ahead(t).power)) {
       if (!this.may(actor, screen, 'screens.power')) return no("it's off, and your role can't turn it on");
       power = screen.tvs.map((tv) => ({ tv, on: true }));
     }
@@ -373,7 +381,7 @@ export class Engine {
     for (const item of items) {
       const screen = this.screens.get(item.screenId);
       if (!screen) continue;
-      const power = screen.tvs.map((tv) => ({ tv, on: item.on.includes(tv.id) })).filter((p) => p.on !== p.tv.power);
+      const power = screen.tvs.map((tv) => ({ tv, on: item.on.includes(tv.id) })).filter((p) => p.on !== ahead(p.tv).power);
       const box = screen.boxes.find((b) => b.id === item.boxId) ?? null;
       const on = item.on.length > 0;
       const live = this.channels && item.contentId ? describe(catalogAt(Date.now()), item.contentId) : null;
@@ -428,18 +436,44 @@ export class Engine {
       screen.version++;
       screen.pending++;
       screen.error = null;
+      this.aim(plan);
       // One command at a time per screen, so two people can't interleave input and channel.
-      screen.queue = screen.queue.then(() => this.execute(plan)).finally(() => {
-        screen.pending--;
-        this.save(screen);
-        this.changed();
-      });
+      screen.queue = screen.queue.then(() => this.step(plan));
     }
     this.changed();
   }
 
+  /** Notes where a command will leave each device, for whatever is asked before it finishes. */
+  private aim({ screen, power, box, contentId }: Plan) {
+    for (const tv of screen.tvs) {
+      const { power: on, input } = ahead(tv);
+      tv.aim = { power: power.find((p) => p.tv === tv)?.on ?? on, input };
+    }
+    const feed = box ?? (screen.kind === 'group' && power.some((p) => p.on) ? this.activeBox(screen, ahead) : null);
+    if (feed) for (const tv of screen.tvs) if (tv.aim!.power) tv.aim!.input = feed.input;
+    if (box && contentId) box.aim = { contentId };
+  }
+
+  /** Never rejects: one failure here must not stop every later command to this screen. */
+  private async step(plan: Plan) {
+    const { screen } = plan;
+    try {
+      // Someone may have removed the screen while this waited its turn.
+      if (this.screens.get(screen.id) === screen) {
+        await this.execute(plan);
+        this.save(screen);
+      }
+    } catch (err) {
+      console.error(err);
+    } finally {
+      screen.pending--;
+      if (!screen.pending) for (const device of [...screen.tvs, ...screen.boxes]) device.aim = null;
+      this.changed();
+    }
+  }
+
   private async execute({ screen, power, box, contentId }: Plan) {
-    const failed: string[] = [];
+    const failed = new Map<object, string>();
     // A shared TV that was off may have missed a source change, so match it to the rest of the group.
     const feed = box ?? (screen.kind === 'group' && power.some((p) => p.on) ? this.activeBox(screen) : null);
     const attempt = async (what: string, device: { online: boolean }, fn: () => Promise<void>) => {
@@ -448,11 +482,11 @@ export class Engine {
         device.online = true;
       } catch {
         device.online = false;
-        failed.push(what);
+        failed.set(device, what);
       }
     };
     await Promise.all(
-      power.map(({ tv, on }) =>
+      power.filter(({ tv }) => screen.tvs.includes(tv)).map(({ tv, on }) =>
         attempt(tv.name, tv, async () => {
           await tv.driver.setPower(on);
           await this.refreshTv(tv, { power: on });
@@ -461,7 +495,7 @@ export class Engine {
     );
     if (feed) {
       const inputs = screen.tvs
-        .filter((tv) => tv.power && !failed.includes(tv.name))
+        .filter((tv) => tv.power && !failed.has(tv))
         .map((tv) =>
           attempt(tv.name, tv, async () => {
             await tv.driver.setInput(feed.input);
@@ -477,8 +511,8 @@ export class Engine {
         : null;
       await Promise.all([...inputs, tune]);
     }
-    if (failed.length) {
-      screen.error = `No answer from ${[...new Set(failed)].join(' and ')}`;
+    if (failed.size) {
+      screen.error = `No answer from ${[...new Set(failed.values())].join(' and ')}`;
       writeLog(this.db, null, `${screen.name}: ${screen.error}`, false);
     }
   }
