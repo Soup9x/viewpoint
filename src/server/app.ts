@@ -1,0 +1,719 @@
+import cookie from '@fastify/cookie';
+import fastifyStatic from '@fastify/static';
+import fastify, { type FastifyReply, type FastifyRequest } from 'fastify';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import type { ServerResponse } from 'node:http';
+import { z } from 'zod';
+import {
+  ALL_PERMISSIONS,
+  PLAN,
+  type LogRow,
+  type Permission,
+  type SessionInfo,
+  type TabletRow,
+  type UserRow,
+} from '../shared/types.ts';
+import {
+  Auth,
+  PASSWORD_SESSION,
+  checkSecret,
+  getRole,
+  getUser,
+  hashSecret,
+  hashToken,
+  listRoles,
+  need,
+  newToken,
+  type Actor,
+  type UserRecord,
+} from './auth.ts';
+import { getSetting, newId, setSetting, tx, writeLog, type Db } from './db.ts';
+import type { Engine } from './engine.ts';
+import { UserError } from './errors.ts';
+
+export interface AppOptions {
+  db: Db;
+  engine: Engine;
+  webRoot?: string;
+  demo?: boolean;
+  /** Set when Viewpoint is served over HTTPS, so cookies are never sent in the clear. */
+  secureCookies?: boolean;
+  logger?: boolean;
+}
+
+const SESSION = 'vp_session';
+const TABLET = 'vp_tablet';
+
+const id = z.string().min(1).max(64);
+const name = z.string().trim().min(1, 'Enter a name.').max(40, 'Keep the name under 40 characters.');
+const password = z.string().min(10, 'Use at least 10 characters for the password.').max(200);
+const pin = z.string().regex(/^\d{4,8}$/, 'A PIN is 4 to 8 digits.');
+const username = z
+  .string()
+  .trim()
+  .regex(/^[a-zA-Z0-9._-]{2,32}$/, 'Usernames use 2 to 32 letters, numbers, dots or dashes.');
+const permission = z.enum(ALL_PERMISSIONS as [Permission, ...Permission[]]);
+const coord = z.number().min(0).max(PLAN.w);
+
+const changeSchema = z.object({
+  screenId: id,
+  power: z.boolean().optional(),
+  tvIds: z.array(id).max(16).optional(),
+  boxId: id.optional(),
+  contentId: id.optional(),
+});
+const screenSchema = z.object({
+  name,
+  areaId: id,
+  kind: z.enum(['single', 'group']),
+  houseAudio: z.boolean(),
+  tvs: z
+    .array(
+      z.object({
+        id: id.optional(),
+        name,
+        brand: z.enum(['LG', 'Samsung', 'Hisense', 'Other']),
+        control: z.enum(['network', 'ir']),
+      }),
+    )
+    .min(1, 'Add at least one TV.')
+    .max(16),
+  boxes: z
+    .array(
+      z.object({
+        id: id.optional(),
+        kind: z.enum(['directv', 'everpass', 'roku']),
+        input: z.number().int().min(1).max(8),
+        control: z.enum(['network', 'cloud', 'ir']),
+      }),
+    )
+    .max(8),
+});
+const userSchema = z.object({
+  name,
+  username,
+  roleId: id,
+  areaIds: z.array(id).max(50),
+  grants: z.array(permission),
+  denies: z.array(permission),
+});
+
+function parse<T extends z.ZodType>(schema: T, body: unknown): z.infer<T> {
+  const result = schema.safeParse(body);
+  if (result.success) return result.data;
+  throw new UserError(400, 'invalid', result.error.issues[0]?.message ?? 'Check what you entered.');
+}
+
+export async function buildApp(options: AppOptions) {
+  const { db, engine } = options;
+  const auth = new Auth(db);
+  const app = fastify({ logger: options.logger ?? false, bodyLimit: 256 * 1024 });
+  const setupCode = randomBytes(4).toString('hex');
+  const cookies = { httpOnly: true, sameSite: 'strict', path: '/', secure: options.secureCookies ?? false } as const;
+  await app.register(cookie);
+
+  app.setErrorHandler((err: Error & { statusCode?: number }, req, reply) => {
+    if (err instanceof UserError) {
+      return reply.status(err.status).send({ code: err.code, message: err.message });
+    }
+    if (err.statusCode && err.statusCode < 500) {
+      return reply.status(err.statusCode).send({ code: 'invalid', message: 'That request was not valid.' });
+    }
+    req.log.error(err);
+    if (!options.logger) console.error(err);
+    return reply.status(500).send({ code: 'server', message: 'Something went wrong in Viewpoint. Try again.' });
+  });
+
+  app.addHook('onRequest', async (req, reply) => {
+    reply.header('X-Content-Type-Options', 'nosniff');
+    reply.header('X-Frame-Options', 'DENY');
+    reply.header('Referrer-Policy', 'same-origin');
+    reply.header(
+      'Content-Security-Policy',
+      "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+    );
+    if (!req.url.startsWith('/api/')) return;
+    reply.header('Cache-Control', 'no-store');
+    // Other websites can't add this header without permission, so they can't act as a signed-in person.
+    if (req.method !== 'GET' && req.headers['x-viewpoint'] !== '1') {
+      throw new UserError(403, 'forbidden', 'That request did not come from Viewpoint.');
+    }
+  });
+
+  const sessionHash = (req: FastifyRequest) => {
+    const token = req.cookies[SESSION];
+    return token ? hashToken(token) : null;
+  };
+  const tabletOf = (req: FastifyRequest) => {
+    const token = req.cookies[TABLET];
+    if (!token) return null;
+    return (db.prepare('SELECT id, name FROM tablets WHERE token_hash = ?').get(hashToken(token)) ?? null) as
+      | { id: string; name: string }
+      | null;
+  };
+  const signedIn = (req: FastifyRequest, touch = true): Actor => {
+    const hash = sessionHash(req);
+    const actor = hash ? auth.actor(hash, touch) : null;
+    if (!actor) throw new UserError(401, 'signed_out', 'Sign in to continue.');
+    return actor;
+  };
+  /** Signed in and past any forced password change. */
+  const ready = (req: FastifyRequest, permission?: Permission): Actor => {
+    const actor = signedIn(req);
+    if (actor.mustChangePassword) throw new UserError(403, 'change_password', 'Choose a new password first.');
+    if (permission) need(actor, permission);
+    return actor;
+  };
+  const setSession = (reply: FastifyReply, token: string) =>
+    reply.setCookie(SESSION, token, { ...cookies, maxAge: PASSWORD_SESSION / 1000 });
+
+  // ---- Signing in ----
+
+  app.get('/api/session', async (req): Promise<SessionInfo> => {
+    const hash = sessionHash(req);
+    const actor = hash ? auth.actor(hash, false) : null;
+    const tablet = tabletOf(req);
+    let me: SessionInfo['me'] = null;
+    if (actor) {
+      const { areaIds: _areas, sessionHash: _hash, ...rest } = actor;
+      me = rest;
+    }
+    return {
+      needsSetup: !auth.hasUsers(),
+      demo: options.demo ?? false,
+      siteName: getSetting(db, 'siteName') ?? 'Viewpoint',
+      me,
+      tablet: tablet && {
+        name: tablet.name,
+        people: db
+          .prepare('SELECT id, name FROM users WHERE active = 1 AND pin_hash IS NOT NULL ORDER BY name')
+          .all() as { id: string; name: string }[],
+      },
+    };
+  });
+
+  app.post('/api/setup', async (req, reply) => {
+    const body = parse(z.object({ code: z.string().max(64), siteName: name, name, username, password }), req.body);
+    if (auth.hasUsers()) throw new UserError(409, 'done', 'Viewpoint is already set up.');
+    const given = Buffer.from(hashToken(body.code.trim()));
+    if (!timingSafeEqual(given, Buffer.from(hashToken(setupCode)))) {
+      await new Promise((r) => setTimeout(r, 1000));
+      throw new UserError(403, 'bad_code', "That setup code isn't right. It's printed where the server started.");
+    }
+    setSetting(db, 'siteName', body.siteName);
+    const userId = await auth.createUser({ ...body, roleId: 'admin' });
+    setSession(reply, auth.startSession(userId, 'password', null));
+    return { ok: true };
+  });
+
+  app.post('/api/login', async (req, reply) => {
+    const body = parse(z.object({ username: z.string().max(64), password: z.string().max(200) }), req.body);
+    setSession(reply, await auth.signInWithPassword(body.username.trim(), body.password, req.ip));
+    return { ok: true };
+  });
+
+  app.post('/api/login-pin', async (req, reply) => {
+    const body = parse(z.object({ userId: id, pin }), req.body);
+    const tablet = tabletOf(req);
+    if (!tablet) throw new UserError(403, 'not_approved', 'PINs only work on approved tablets.');
+    setSession(reply, await auth.signInWithPin(body.userId, body.pin, tablet.id));
+    return { ok: true };
+  });
+
+  app.post('/api/logout', async (req, reply) => {
+    const hash = sessionHash(req);
+    if (hash) auth.endSession(hash);
+    reply.clearCookie(SESSION, cookies);
+    checkStreams();
+    return { ok: true };
+  });
+
+  /** The app calls this while someone is using it, so an idle tablet can lock itself. */
+  app.post('/api/touch', async (req) => {
+    signedIn(req);
+    return { ok: true };
+  });
+
+  app.post('/api/me/password', async (req) => {
+    const actor = signedIn(req);
+    const body = parse(z.object({ current: z.string().max(200), password }), req.body);
+    if (actor.via !== 'password') throw new UserError(403, 'need_password', 'Sign in with your password to do this.');
+    if (!(await checkSecret(body.current, getUser(db, actor.id)!.password_hash))) {
+      throw new UserError(403, 'bad_login', "Your current password isn't right.");
+    }
+    if (body.current === body.password) throw new UserError(400, 'invalid', 'Choose a password you are not using now.');
+    const hash = await hashSecret(body.password);
+    db.prepare('UPDATE users SET password_hash = ?, must_change = 0 WHERE id = ?').run(hash, actor.id);
+    auth.endAllSessions(actor.id, actor.sessionHash);
+    writeLog(db, actor, 'Changed their password');
+    checkStreams();
+    return { ok: true };
+  });
+
+  app.post('/api/me/pin', async (req) => {
+    const actor = ready(req);
+    const body = parse(z.object({ pin: pin.nullable() }), req.body);
+    if (actor.via !== 'password') throw new UserError(403, 'need_password', 'Sign in with your password to do this.');
+    const hash = body.pin ? await hashSecret(body.pin) : null;
+    db.prepare('UPDATE users SET pin_hash = ?, pin_fails = 0, pin_locked_until = 0 WHERE id = ?').run(hash, actor.id);
+    writeLog(db, actor, body.pin ? 'Set their PIN' : 'Removed their PIN');
+    return { ok: true };
+  });
+
+  // ---- Live picture of every TV ----
+
+  const streams = new Set<{ hash: string; raw: ServerResponse }>();
+  const push = (stream: { hash: string; raw: ServerResponse }) => {
+    const actor = auth.actor(stream.hash, false);
+    if (!actor || actor.mustChangePassword) {
+      stream.raw.end('event: signedout\ndata: {}\n\n');
+      streams.delete(stream);
+      return;
+    }
+    stream.raw.write(`data: ${JSON.stringify(engine.snapshot(actor))}\n\n`);
+  };
+  /** Sends everyone a fresh picture, and ends streams whose session is over. */
+  const checkStreams = () => {
+    for (const stream of streams) push(stream);
+  };
+  let queued: NodeJS.Timeout | null = null;
+  const stopListening = engine.onChange(() => {
+    queued ??= setTimeout(() => {
+      queued = null;
+      checkStreams();
+    }, 30);
+  });
+  const heartbeat = setInterval(checkStreams, 15_000);
+
+  app.get('/api/stream', (req, reply) => {
+    const actor = ready(req);
+    reply.hijack();
+    const { raw } = reply;
+    raw.writeHead(200, {
+      'Content-Type': 'text/event-stream',
+      'Cache-Control': 'no-store',
+      Connection: 'keep-alive',
+      'X-Accel-Buffering': 'no',
+    });
+    const stream = { hash: actor.sessionHash, raw };
+    streams.add(stream);
+    raw.on('close', () => streams.delete(stream));
+    push(stream);
+  });
+
+  app.addHook('preClose', async () => {
+    clearInterval(heartbeat);
+    if (queued) clearTimeout(queued);
+    stopListening();
+    for (const { raw } of streams) raw.end();
+  });
+
+  app.get('/api/state', async (req) => engine.snapshot(ready(req)));
+
+  // ---- Changing TVs ----
+
+  app.post('/api/apply', async (req) => {
+    const actor = ready(req);
+    const body = parse(
+      z.object({ changes: z.array(changeSchema).min(1).max(100), confirmAudio: z.boolean().default(false) }),
+      req.body,
+    );
+    return engine.apply(actor, body.changes, body.confirmAudio);
+  });
+
+  const confirmSchema = z.object({ confirmAudio: z.boolean().default(false) });
+
+  app.post<{ Params: { id: string } }>('/api/undo/:id', async (req) => {
+    const actor = ready(req);
+    return engine.undo(actor, req.params.id, parse(confirmSchema, req.body).confirmAudio);
+  });
+
+  // ---- Presets ----
+
+  app.post<{ Params: { id: string } }>('/api/presets/:id/apply', async (req) => {
+    const actor = ready(req, 'presets.use');
+    return engine.applyPreset(actor, req.params.id, parse(confirmSchema, req.body).confirmAudio);
+  });
+
+  const presetSchema = z.object({ name, screenIds: z.array(id).min(1, 'Pick at least one TV.').max(200) });
+
+  app.post('/api/presets', async (req) => {
+    const actor = ready(req, 'presets.edit');
+    const body = parse(presetSchema, req.body);
+    const presetId = newId('p');
+    const { next } = db.prepare('SELECT COALESCE(MAX(sort), 0) + 1 AS next FROM presets').get() as { next: number };
+    db.prepare('INSERT INTO presets VALUES (?, ?, ?, ?)').run(
+      presetId,
+      body.name,
+      JSON.stringify(engine.capturePreset(body.screenIds)),
+      next,
+    );
+    writeLog(db, actor, `Created preset ${body.name}`);
+    engine.changed();
+    return { id: presetId };
+  });
+
+  app.patch<{ Params: { id: string } }>('/api/presets/:id', async (req) => {
+    const actor = ready(req, 'presets.edit');
+    const body = parse(presetSchema.partial(), req.body);
+    const preset = engine.presets().find((p) => p.id === req.params.id);
+    if (!preset) throw new UserError(404, 'not_found', 'That preset no longer exists.');
+    const items = body.screenIds ? engine.capturePreset(body.screenIds) : preset.items;
+    db.prepare('UPDATE presets SET name = ?, items = ? WHERE id = ?').run(
+      body.name ?? preset.name,
+      JSON.stringify(items),
+      preset.id,
+    );
+    writeLog(db, actor, `Updated preset ${body.name ?? preset.name}`);
+    engine.changed();
+    return { ok: true };
+  });
+
+  app.delete<{ Params: { id: string } }>('/api/presets/:id', async (req) => {
+    const actor = ready(req, 'presets.edit');
+    const preset = engine.presets().find((p) => p.id === req.params.id);
+    if (!preset) throw new UserError(404, 'not_found', 'That preset no longer exists.');
+    db.prepare('DELETE FROM presets WHERE id = ?').run(preset.id);
+    writeLog(db, actor, `Deleted preset ${preset.name}`);
+    engine.changed();
+    return { ok: true };
+  });
+
+  // ---- Activity log ----
+
+  app.get<{ Querystring: { before?: string } }>('/api/log', async (req): Promise<LogRow[]> => {
+    ready(req, 'log.view');
+    const before = Number(req.query.before) || Number.MAX_SAFE_INTEGER;
+    const rows = db
+      .prepare('SELECT id, at, who, what, ok FROM log WHERE id < ? ORDER BY id DESC LIMIT 100')
+      .all(before) as unknown as (Omit<LogRow, 'ok'> & { ok: number })[];
+    return rows.map((r) => ({ ...r, ok: r.ok === 1 }));
+  });
+
+  // ---- People and roles ----
+
+  /** Stops people from handing out, or taking over, more access than they have. */
+  function checkReach(actor: Actor, target: UserRecord | null, next: { roleId: string; grants: Permission[]; denies: Permission[] } | null) {
+    if (actor.permissions.includes('roles.manage')) return;
+    if (target && getRole(db, target.role_id).rank >= actor.rank) {
+      throw new UserError(403, 'forbidden', 'You can only manage people in roles below yours.');
+    }
+    if (!next) return;
+    const role = getRole(db, next.roleId);
+    if (role.rank >= actor.rank) throw new UserError(403, 'forbidden', 'You can only assign roles below yours.');
+    const extra = new Set([...role.permissions, ...next.grants]);
+    for (const p of next.denies) extra.delete(p);
+    if ([...extra].some((p) => !actor.permissions.includes(p))) {
+      throw new UserError(403, 'forbidden', "You can't give someone access you don't have.");
+    }
+  }
+
+  function keepAnAdmin(target: UserRecord, stays: boolean) {
+    if (target.role_id !== 'admin' || stays || !target.active) return;
+    const { n } = db.prepare("SELECT COUNT(*) AS n FROM users WHERE role_id = 'admin' AND active = 1").get() as { n: number };
+    if (n <= 1) throw new UserError(409, 'last_admin', 'Viewpoint needs at least one admin. Make someone else an admin first.');
+  }
+
+  const findUser = (userId: string) => {
+    const user = getUser(db, userId);
+    if (!user) throw new UserError(404, 'not_found', 'That person no longer exists.');
+    return user;
+  };
+
+  app.get('/api/users', async (req) => {
+    ready(req, 'users.manage');
+    const rows = db.prepare('SELECT * FROM users ORDER BY active DESC, name').all() as unknown as UserRecord[];
+    const users: UserRow[] = rows.map((u) => ({
+      id: u.id,
+      name: u.name,
+      username: u.username,
+      roleId: u.role_id,
+      areaIds: JSON.parse(u.area_ids) as string[],
+      grants: JSON.parse(u.grants) as Permission[],
+      denies: JSON.parse(u.denies) as Permission[],
+      active: u.active === 1,
+      hasPin: u.pin_hash !== null,
+    }));
+    return { users, roles: listRoles(db) };
+  });
+
+  app.post('/api/users', async (req) => {
+    const actor = ready(req, 'users.manage');
+    const body = parse(userSchema.extend({ password, pin: pin.optional() }), req.body);
+    checkReach(actor, null, body);
+    getRole(db, body.roleId);
+    const userId = await auth.createUser({ ...body, mustChange: true });
+    writeLog(db, actor, `Added ${body.name} as ${getRole(db, body.roleId).name}`);
+    return { id: userId };
+  });
+
+  app.patch<{ Params: { id: string } }>('/api/users/:id', async (req) => {
+    const actor = ready(req, 'users.manage');
+    const body = parse(
+      userSchema.partial().extend({ active: z.boolean().optional(), password: password.optional(), pin: pin.nullable().optional() }),
+      req.body,
+    );
+    const passwordHash = body.password ? await hashSecret(body.password) : null;
+    const pinHash = body.pin ? await hashSecret(body.pin) : null;
+    const target = findUser(req.params.id);
+    const next = {
+      roleId: body.roleId ?? target.role_id,
+      grants: body.grants ?? (JSON.parse(target.grants) as Permission[]),
+      denies: body.denies ?? (JSON.parse(target.denies) as Permission[]),
+    };
+    checkReach(actor, target, next);
+    const role = getRole(db, next.roleId);
+    if (target.id === actor.id && (body.active === false || next.roleId !== target.role_id)) {
+      throw new UserError(409, 'self', "You can't turn off your own account or change your own role.");
+    }
+    const active = body.active ?? target.active === 1;
+    keepAnAdmin(target, active && next.roleId === 'admin');
+    if (body.username && db.prepare('SELECT 1 FROM users WHERE username = ? AND id <> ?').get(body.username, target.id)) {
+      throw new UserError(409, 'taken', 'That username is already in use.');
+    }
+    tx(db, () => {
+      db.prepare('UPDATE users SET name = ?, username = ?, role_id = ?, area_ids = ?, grants = ?, denies = ?, active = ? WHERE id = ?').run(
+        body.name ?? target.name,
+        body.username ?? target.username,
+        role.id,
+        body.areaIds ? JSON.stringify(body.areaIds) : target.area_ids,
+        JSON.stringify(next.grants),
+        JSON.stringify(next.denies),
+        active ? 1 : 0,
+        target.id,
+      );
+      if (passwordHash) {
+        db.prepare('UPDATE users SET password_hash = ?, must_change = 1 WHERE id = ?').run(passwordHash, target.id);
+      }
+      if (body.pin !== undefined) {
+        db.prepare('UPDATE users SET pin_hash = ?, pin_fails = 0, pin_locked_until = 0 WHERE id = ?').run(pinHash, target.id);
+      }
+      if (!active || passwordHash) auth.endAllSessions(target.id, target.id === actor.id ? actor.sessionHash : '');
+    });
+    const what = body.active === false ? 'Turned off the account of' : body.active ? 'Turned on the account of' : 'Updated';
+    writeLog(db, actor, `${what} ${body.name ?? target.name}`);
+    checkStreams();
+    return { ok: true };
+  });
+
+  const roleSchema = z.object({
+    name,
+    rank: z.number().int().min(1).max(99),
+    permissions: z.array(permission),
+    areaScoped: z.boolean(),
+  });
+  const roleNameFree = (roleName: string, except: string) => {
+    if (db.prepare('SELECT 1 FROM roles WHERE name = ? AND id <> ?').get(roleName, except)) {
+      throw new UserError(409, 'taken', 'There is already a role with that name.');
+    }
+  };
+
+  app.post('/api/roles', async (req) => {
+    const actor = ready(req, 'roles.manage');
+    const body = parse(roleSchema, req.body);
+    roleNameFree(body.name, '');
+    const roleId = newId('r');
+    db.prepare('INSERT INTO roles VALUES (?, ?, ?, ?, ?, 0)').run(
+      roleId,
+      body.name,
+      body.rank,
+      JSON.stringify(body.permissions),
+      body.areaScoped ? 1 : 0,
+    );
+    writeLog(db, actor, `Created role ${body.name}`);
+    return { id: roleId };
+  });
+
+  app.put<{ Params: { id: string } }>('/api/roles/:id', async (req) => {
+    const actor = ready(req, 'roles.manage');
+    const body = parse(roleSchema, req.body);
+    if (req.params.id === 'admin') throw new UserError(409, 'fixed', 'The Admin role always has full access.');
+    getRole(db, req.params.id);
+    roleNameFree(body.name, req.params.id);
+    db.prepare('UPDATE roles SET name = ?, rank = ?, permissions = ?, area_scoped = ? WHERE id = ?').run(
+      body.name,
+      body.rank,
+      JSON.stringify(body.permissions),
+      body.areaScoped ? 1 : 0,
+      req.params.id,
+    );
+    writeLog(db, actor, `Updated role ${body.name}`);
+    checkStreams();
+    return { ok: true };
+  });
+
+  app.delete<{ Params: { id: string } }>('/api/roles/:id', async (req) => {
+    const actor = ready(req, 'roles.manage');
+    const role = getRole(db, req.params.id);
+    if (role.builtin) throw new UserError(409, 'fixed', "The starting roles can be edited but not deleted.");
+    if (db.prepare('SELECT 1 FROM users WHERE role_id = ?').get(role.id)) {
+      throw new UserError(409, 'in_use', 'Move the people in this role to another one first.');
+    }
+    db.prepare('DELETE FROM roles WHERE id = ?').run(role.id);
+    writeLog(db, actor, `Deleted role ${role.name}`);
+    return { ok: true };
+  });
+
+  // ---- Shared tablets ----
+
+  app.get('/api/tablets', async (req): Promise<{ tablets: TabletRow[]; thisOne: string | null }> => {
+    ready(req, 'layout.edit');
+    return {
+      tablets: db.prepare('SELECT id, name, created_at AS createdAt FROM tablets ORDER BY name').all() as unknown as TabletRow[],
+      thisOne: tabletOf(req)?.id ?? null,
+    };
+  });
+
+  app.post('/api/tablets', async (req, reply) => {
+    const actor = ready(req, 'layout.edit');
+    const body = parse(z.object({ name }), req.body);
+    if (tabletOf(req)) throw new UserError(409, 'done', 'This device is already approved.');
+    const token = newToken();
+    db.prepare('INSERT INTO tablets VALUES (?, ?, ?, ?)').run(newId('t'), hashToken(token), body.name, Date.now());
+    reply.setCookie(TABLET, token, { ...cookies, maxAge: 365 * 24 * 3600 });
+    writeLog(db, actor, `Approved tablet ${body.name}`);
+    return { ok: true };
+  });
+
+  app.delete<{ Params: { id: string } }>('/api/tablets/:id', async (req) => {
+    const actor = ready(req, 'layout.edit');
+    const row = db.prepare('SELECT name FROM tablets WHERE id = ?').get(req.params.id) as { name: string } | undefined;
+    if (!row) throw new UserError(404, 'not_found', 'That tablet was already removed.');
+    db.prepare('DELETE FROM tablets WHERE id = ?').run(req.params.id);
+    writeLog(db, actor, `Removed tablet ${row.name}`);
+    checkStreams();
+    return { ok: true };
+  });
+
+  // ---- Floor plan and devices ----
+
+  const needArea = (areaId: string) => {
+    if (!db.prepare('SELECT 1 FROM areas WHERE id = ?').get(areaId)) {
+      throw new UserError(400, 'invalid', 'Pick an area for this TV.');
+    }
+  };
+
+  app.put('/api/layout', async (req) => {
+    const actor = ready(req, 'layout.edit');
+    const body = parse(
+      z.object({
+        areas: z
+          .array(z.object({ id, name, x: coord, y: coord, w: z.number().min(8).max(PLAN.w), h: z.number().min(8).max(PLAN.h) }))
+          .min(1, 'Keep at least one area.')
+          .max(50),
+        screens: z.array(z.object({ id, areaId: id, x: coord, y: coord })).max(200),
+      }),
+      req.body,
+    );
+    const areaIds = new Set(body.areas.map((a) => a.id));
+    if (body.screens.some((s) => !areaIds.has(s.areaId))) {
+      throw new UserError(400, 'invalid', 'Every TV needs to be in an area.');
+    }
+    tx(db, () => {
+      const upsert = db.prepare(
+        `INSERT INTO areas VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET name = excluded.name, x = excluded.x, y = excluded.y, w = excluded.w, h = excluded.h`,
+      );
+      for (const a of body.areas) upsert.run(a.id, a.name, a.x, a.y, a.w, a.h);
+      const move = db.prepare('UPDATE screens SET area_id = ?, x = ?, y = ? WHERE id = ?');
+      for (const s of body.screens) move.run(s.areaId, s.x, s.y, s.id);
+      for (const row of db.prepare('SELECT id, name FROM areas').all() as { id: string; name: string }[]) {
+        if (areaIds.has(row.id)) continue;
+        if (db.prepare('SELECT 1 FROM screens WHERE area_id = ?').get(row.id)) {
+          throw new UserError(409, 'in_use', `Move the TVs out of ${row.name} before removing it.`);
+        }
+        db.prepare('DELETE FROM areas WHERE id = ?').run(row.id);
+      }
+    });
+    writeLog(db, actor, 'Edited the floor plan');
+    engine.reload();
+    return { ok: true };
+  });
+
+  function saveScreen(screenId: string, body: z.infer<typeof screenSchema>, isNew: boolean) {
+    needArea(body.areaId);
+    if (body.kind === 'single' && body.tvs.length !== 1) throw new UserError(400, 'invalid', 'A single screen has one TV.');
+    if (new Set(body.boxes.map((b) => b.input)).size !== body.boxes.length) {
+      throw new UserError(400, 'invalid', 'Two boxes are on the same input.');
+    }
+    tx(db, () => {
+      if (isNew) {
+        db.prepare('INSERT INTO screens VALUES (?, ?, ?, ?, ?, ?, ?)').run(screenId, body.name, body.areaId, 1, 1, body.kind, body.houseAudio ? 1 : 0);
+      } else {
+        db.prepare('UPDATE screens SET name = ?, area_id = ?, kind = ?, house_audio = ? WHERE id = ?').run(
+          body.name, body.areaId, body.kind, body.houseAudio ? 1 : 0, screenId,
+        );
+      }
+      for (const [table, rows] of [['tvs', body.tvs], ['boxes', body.boxes]] as const) {
+        const known = (db.prepare(`SELECT id FROM ${table} WHERE screen_id = ?`).all(screenId) as { id: string }[]).map((r) => r.id);
+        if (rows.some((r) => r.id && !known.includes(r.id))) throw new UserError(409, 'stale', 'This TV changed. Reopen it and try again.');
+        const keep = new Set(rows.map((r) => r.id));
+        for (const old of known) if (!keep.has(old)) db.prepare(`DELETE FROM ${table} WHERE id = ?`).run(old);
+      }
+      body.tvs.forEach((t, i) => {
+        if (t.id) db.prepare('UPDATE tvs SET name = ?, brand = ?, control = ?, sort = ? WHERE id = ?').run(t.name, t.brand, t.control, i, t.id);
+        else db.prepare('INSERT INTO tvs (id, screen_id, name, brand, control, sort) VALUES (?, ?, ?, ?, ?, ?)').run(newId('tv'), screenId, t.name, t.brand, t.control, i);
+      });
+      body.boxes.forEach((b, i) => {
+        if (b.id) db.prepare('UPDATE boxes SET kind = ?, input = ?, control = ?, sort = ? WHERE id = ?').run(b.kind, b.input, b.control, i, b.id);
+        else db.prepare('INSERT INTO boxes (id, screen_id, kind, input, control, sort) VALUES (?, ?, ?, ?, ?, ?)').run(newId('box'), screenId, b.kind, b.input, b.control, i);
+      });
+    });
+  }
+
+  app.post('/api/screens', async (req) => {
+    const actor = ready(req, 'layout.edit');
+    const body = parse(screenSchema, req.body);
+    const screenId = newId('s');
+    saveScreen(screenId, body, true);
+    writeLog(db, actor, `Added ${body.name}`);
+    engine.reload();
+    return { id: screenId };
+  });
+
+  app.put<{ Params: { id: string } }>('/api/screens/:id', async (req) => {
+    const actor = ready(req, 'layout.edit');
+    const body = parse(screenSchema, req.body);
+    if (!db.prepare('SELECT 1 FROM screens WHERE id = ?').get(req.params.id)) {
+      throw new UserError(404, 'not_found', 'That TV no longer exists.');
+    }
+    saveScreen(req.params.id, body, false);
+    writeLog(db, actor, `Edited ${body.name}`);
+    engine.reload();
+    return { ok: true };
+  });
+
+  app.delete<{ Params: { id: string } }>('/api/screens/:id', async (req) => {
+    const actor = ready(req, 'layout.edit');
+    const row = db.prepare('SELECT name FROM screens WHERE id = ?').get(req.params.id) as { name: string } | undefined;
+    if (!row) throw new UserError(404, 'not_found', 'That TV no longer exists.');
+    db.prepare('DELETE FROM screens WHERE id = ?').run(req.params.id);
+    writeLog(db, actor, `Removed ${row.name}`);
+    engine.reload();
+    return { ok: true };
+  });
+
+  // ---- Practice tools: only affect the simulated devices ----
+
+  app.post<{ Params: { id: string } }>('/api/simulate/:id', async (req) => {
+    ready(req, 'layout.edit');
+    const body = parse(z.object({ action: z.enum(['offline', 'online', 'remote-power']) }), req.body);
+    if (!engine.hasDevice(req.params.id)) throw new UserError(404, 'not_found', 'That device no longer exists.');
+    if (body.action === 'remote-power') engine.sim.pressRemotePower(req.params.id);
+    else engine.sim.setOffline(req.params.id, body.action === 'offline');
+    await engine.poll();
+    return { ok: true };
+  });
+
+  // ---- The web app itself ----
+
+  if (options.webRoot && existsSync(options.webRoot)) {
+    await app.register(fastifyStatic, { root: options.webRoot });
+  }
+  app.setNotFoundHandler((_req, reply) =>
+    reply.status(404).send({ code: 'not_found', message: 'There is nothing here.' }),
+  );
+
+  return { app, auth, setupCode };
+}

@@ -1,0 +1,51 @@
+import { Auth, type UserRecord } from '../src/server/auth.ts';
+import { buildApp } from '../src/server/app.ts';
+import { openDb } from '../src/server/db.ts';
+import { Simulator } from '../src/server/devices.ts';
+import { Engine } from '../src/server/engine.ts';
+import { DEMO_PASSWORD, seedDemo } from '../src/server/seed.ts';
+import type { ScreenView, Snapshot } from '../src/shared/types.ts';
+
+export async function start(delay = 0) {
+  const db = openDb(':memory:');
+  await seedDemo(db, new Auth(db));
+  const engine = new Engine(db, new Simulator(delay));
+  const { app } = await buildApp({ db, engine, demo: true });
+
+  /** A browser: keeps its cookies between requests. */
+  const browser = () => {
+    const cookies: Record<string, string> = {};
+    const call = async (method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', url: string, payload?: object) => {
+      const res = await app.inject({
+        method,
+        url,
+        cookies,
+        headers: { 'x-viewpoint': '1' },
+        ...(method === 'GET' ? {} : { payload: payload ?? {} }),
+      });
+      for (const c of res.cookies) {
+        if (c.value) cookies[c.name] = c.value;
+        else delete cookies[c.name];
+      }
+      return { status: res.statusCode, body: res.json() };
+    };
+    return {
+      cookies,
+      call,
+      login: (username: string, password = DEMO_PASSWORD) => call('POST', '/api/login', { username, password }),
+      state: async () => (await call('GET', '/api/state')).body as Snapshot,
+      screen: async (id: string) =>
+        ((await call('GET', '/api/state')).body as Snapshot).screens.find((s) => s.id === id) as ScreenView,
+      apply: (changes: object[], confirmAudio = false) => call('POST', '/api/apply', { changes, confirmAudio }),
+    };
+  };
+  const as = async (username: string) => {
+    const b = browser();
+    const res = await b.login(username);
+    if (res.status !== 200) throw new Error(`login failed: ${JSON.stringify(res.body)}`);
+    return b;
+  };
+  const user = (username: string) =>
+    db.prepare('SELECT * FROM users WHERE username = ?').get(username) as unknown as UserRecord;
+  return { db, engine, app, browser, as, user };
+}

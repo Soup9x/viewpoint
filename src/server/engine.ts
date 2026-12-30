@@ -1,0 +1,534 @@
+import type {
+  ApplyResult,
+  Area,
+  BoxKind,
+  Brand,
+  Change,
+  Control,
+  Preset,
+  PresetItem,
+  ScreenKind,
+  ScreenView,
+  Snapshot,
+} from '../shared/types.ts';
+import { BOX_LABEL } from '../shared/types.ts';
+import type { Actor } from './auth.ts';
+import { catalogAt, contentFits, describe } from './catalog.ts';
+import { getSetting, newId, writeLog, type Db } from './db.ts';
+import type { BoxDriver, Simulator, TvDriver } from './devices.ts';
+import { UserError } from './errors.ts';
+
+const UNDO_WINDOW = 10 * 60_000;
+
+interface Tv {
+  id: string;
+  name: string;
+  brand: Brand;
+  control: Control;
+  power: boolean;
+  input: number;
+  online: boolean;
+  driver: TvDriver;
+}
+
+interface Box {
+  id: string;
+  kind: BoxKind;
+  input: number;
+  control: Control;
+  contentId: string | null;
+  online: boolean;
+  driver: BoxDriver;
+}
+
+interface Screen {
+  id: string;
+  name: string;
+  areaId: string;
+  x: number;
+  y: number;
+  kind: ScreenKind;
+  houseAudio: boolean;
+  tvs: Tv[];
+  boxes: Box[];
+  /** Goes up with every command, so undo can tell if someone changed the screen since. */
+  version: number;
+  pending: number;
+  error: string | null;
+  queue: Promise<void>;
+}
+
+interface Batch {
+  id: string;
+  userId: string;
+  label: string;
+  at: number;
+  before: { item: PresetItem; version: number }[];
+}
+
+/** A change after checks: exactly what to send to which device. */
+interface Plan {
+  screen: Screen;
+  power: { tv: Tv; on: boolean }[];
+  box: Box | null;
+  contentId: string | null;
+}
+
+export class Engine {
+  readonly sim: Simulator;
+  private db: Db;
+  private screens = new Map<string, Screen>();
+  private areas: Area[] = [];
+  private batches = new Map<string, Batch>();
+  private listeners = new Set<() => void>();
+
+  constructor(db: Db, sim: Simulator) {
+    this.db = db;
+    this.sim = sim;
+    this.reload();
+  }
+
+  onChange(fn: () => void) {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  }
+
+  changed() {
+    for (const fn of this.listeners) fn();
+  }
+
+  /** Reads the floor plan and devices again after an edit. */
+  reload() {
+    type Row = Record<string, string | number | null>;
+    const all = (sql: string) => this.db.prepare(sql).all() as Row[];
+    const old = this.screens;
+    this.areas = all('SELECT * FROM areas ORDER BY y, x') as unknown as Area[];
+    const tvs = all('SELECT * FROM tvs ORDER BY sort');
+    const boxes = all('SELECT * FROM boxes ORDER BY sort');
+    this.screens = new Map(
+      all('SELECT * FROM screens ORDER BY y, x').map((r) => {
+        const id = r.id as string;
+        const prev = old.get(id);
+        const screen: Screen = {
+          id,
+          name: r.name as string,
+          areaId: r.area_id as string,
+          x: r.x as number,
+          y: r.y as number,
+          kind: r.kind as ScreenKind,
+          houseAudio: r.house_audio === 1,
+          version: (prev?.version ?? 0) + 1,
+          pending: 0,
+          error: null,
+          queue: prev?.queue ?? Promise.resolve(),
+          tvs: tvs
+            .filter((t) => t.screen_id === id)
+            .map((t) => {
+              const control = t.control as Control;
+              const known = { power: t.power === 1, input: t.input as number };
+              return {
+                id: t.id as string,
+                name: t.name as string,
+                brand: t.brand as Brand,
+                control,
+                ...known,
+                online: true,
+                driver: this.sim.tv(t.id as string, control, known),
+              };
+            }),
+          boxes: boxes
+            .filter((b) => b.screen_id === id)
+            .map((b) => {
+              const control = b.control as Control;
+              const contentId = b.content_id as string | null;
+              return {
+                id: b.id as string,
+                kind: b.kind as BoxKind,
+                input: b.input as number,
+                control,
+                contentId,
+                online: true,
+                driver: this.sim.box(b.id as string, control, { contentId }),
+              };
+            }),
+        };
+        return [id, screen];
+      }),
+    );
+    this.changed();
+  }
+
+  private areaAllowed(actor: Actor, screen: Screen) {
+    return actor.areaIds === null || actor.areaIds.includes(screen.areaId);
+  }
+
+  private may(actor: Actor, screen: Screen, what: 'screens.change' | 'screens.power') {
+    return (
+      actor.permissions.includes(what) &&
+      this.areaAllowed(actor, screen) &&
+      (screen.kind === 'single' || actor.permissions.includes('group.control'))
+    );
+  }
+
+  private activeBox(screen: Screen): Box | null {
+    // A group shares one feed, so any of its TVs answers for all of them.
+    const tv = screen.tvs.find((t) => t.power) ?? screen.tvs[0];
+    return screen.boxes.find((b) => b.input === tv?.input) ?? null;
+  }
+
+  private capture(screen: Screen): PresetItem {
+    const box = this.activeBox(screen);
+    return {
+      screenId: screen.id,
+      on: screen.tvs.filter((t) => t.power).map((t) => t.id),
+      boxId: box?.id ?? null,
+      contentId: box?.contentId ?? null,
+    };
+  }
+
+  snapshot(actor: Actor): Snapshot {
+    const now = Date.now();
+    const catalog = catalogAt(now);
+    const screens: ScreenView[] = [...this.screens.values()].map((s) => ({
+      id: s.id,
+      name: s.name,
+      areaId: s.areaId,
+      x: s.x,
+      y: s.y,
+      kind: s.kind,
+      houseAudio: s.houseAudio,
+      tvs: s.tvs.map((t) => ({
+        id: t.id,
+        name: t.name,
+        brand: t.brand,
+        control: t.control,
+        power: t.power,
+        sure: t.control !== 'ir',
+        online: t.online,
+      })),
+      boxes: s.boxes.map((b) => ({
+        id: b.id,
+        kind: b.kind,
+        input: b.input,
+        control: b.control,
+        online: b.online,
+        sure: b.control !== 'ir',
+        playing: describe(catalog, b.contentId),
+      })),
+      activeBoxId: this.activeBox(s)?.id ?? null,
+      inputSure: s.tvs.every((t) => t.control !== 'ir'),
+      busy: s.pending > 0,
+      error: s.error,
+      can: { change: this.may(actor, s, 'screens.change'), power: this.may(actor, s, 'screens.power') },
+    }));
+    const batch = this.batches.get(actor.id);
+    return {
+      siteName: getSetting(this.db, 'siteName') ?? 'Viewpoint',
+      simulated: true,
+      now,
+      areas: this.areas,
+      screens,
+      presets: this.presets(),
+      catalog,
+      undo: batch && now - batch.at < UNDO_WINDOW ? { batchId: batch.id, label: batch.label } : null,
+    };
+  }
+
+  presets(): Preset[] {
+    const rows = this.db.prepare('SELECT * FROM presets ORDER BY sort, name').all() as {
+      id: string;
+      name: string;
+      items: string;
+    }[];
+    return rows.map((r) => ({ id: r.id, name: r.name, items: JSON.parse(r.items) as PresetItem[] }));
+  }
+
+  /** The current picture as preset items. Events end, so only channels are kept. */
+  capturePreset(screenIds: string[]): PresetItem[] {
+    return screenIds.flatMap((id) => {
+      const screen = this.screens.get(id);
+      if (!screen) return [];
+      const item = this.capture(screen);
+      return [{ ...item, contentId: item.contentId?.startsWith('ch:') ? item.contentId : null }];
+    });
+  }
+
+  /** Checks one change. Returns the plan, or the reason it can't be done. */
+  private plan(actor: Actor, change: Change): Plan | { screen: string; reason: string } {
+    const screen = this.screens.get(change.screenId);
+    if (!screen) return { screen: 'A removed TV', reason: 'it no longer exists' };
+    const no = (reason: string) => ({ screen: screen.name, reason });
+
+    const wantsPicture = change.boxId !== undefined || change.contentId !== undefined;
+    if (wantsPicture && !this.may(actor, screen, 'screens.change')) return no("your role can't change it");
+    if (change.power !== undefined && !this.may(actor, screen, 'screens.power')) {
+      return no("your role can't turn it on or off");
+    }
+
+    let box: Box | null = null;
+    if (change.boxId !== undefined) {
+      box = screen.boxes.find((b) => b.id === change.boxId) ?? null;
+      if (!box) return no("it doesn't have that box");
+    }
+    const contentId = change.contentId ?? null;
+    if (contentId) {
+      box ??= screen.boxes.find((b) => contentFits(contentId, b.kind)) ?? null;
+      if (!box || !contentFits(contentId, box.kind)) return no("it doesn't have the right box");
+      const playing = describe(catalogAt(Date.now()), contentId);
+      if (!playing) return no("that channel isn't available");
+      if (playing.ended) return no("that event isn't live");
+    }
+
+    const targets = change.tvIds ? screen.tvs.filter((t) => change.tvIds!.includes(t.id)) : screen.tvs;
+    let power: Plan['power'] = [];
+    if (change.power !== undefined) {
+      power = targets.map((tv) => ({ tv, on: change.power! }));
+    } else if (wantsPicture && screen.tvs.every((t) => !t.power)) {
+      if (!this.may(actor, screen, 'screens.power')) return no("it's off, and your role can't turn it on");
+      power = screen.tvs.map((tv) => ({ tv, on: true }));
+    }
+    if (!power.length && !box) return no('there was nothing to change');
+    return { screen, power, box, contentId };
+  }
+
+  /** The 4 shared TVs can feed the building's speakers, so ask before changing them. */
+  private checkAudio(plans: Plan[], confirmed: boolean) {
+    const loud = plans.find((p) => p.screen.houseAudio && (p.box || p.power.some((x) => !x.on)));
+    if (loud && !confirmed) {
+      throw new UserError(
+        409,
+        'confirm_audio',
+        `${loud.screen.name} can feed the speakers around the building. Changing it may change what everyone hears.`,
+      );
+    }
+  }
+
+  apply(actor: Actor, changes: Change[], confirmAudio: boolean): ApplyResult {
+    const { plans, skipped } = this.planAll(actor, changes);
+    if (!plans.length) {
+      const first = skipped[0];
+      throw new UserError(403, 'not_applied', first ? `${first.screen} didn't change: ${first.reason}.` : 'Nothing to change.');
+    }
+    return this.run(actor, plans, skipped, this.label(plans), confirmAudio);
+  }
+
+  applyPreset(actor: Actor, presetId: string, confirmAudio: boolean): ApplyResult {
+    const preset = this.presets().find((p) => p.id === presetId);
+    if (!preset) throw new UserError(404, 'not_found', 'That preset no longer exists.');
+    const { plans, skipped } = this.planItems(actor, preset.items);
+    if (!plans.length && skipped.length) {
+      throw new UserError(403, 'not_applied', `Nothing changed. ${skipped[0]!.screen}: ${skipped[0]!.reason}.`);
+    }
+    return this.run(actor, plans, skipped, `Preset ${preset.name}`, confirmAudio);
+  }
+
+  undo(actor: Actor, batchId: string, confirmAudio: boolean): ApplyResult {
+    const batch = this.batches.get(actor.id);
+    if (!batch || batch.id !== batchId || Date.now() - batch.at > UNDO_WINDOW) {
+      throw new UserError(409, 'too_late', "That change can't be undone any more.");
+    }
+    const fresh: PresetItem[] = [];
+    const moved: ApplyResult['skipped'] = [];
+    for (const { item, version } of batch.before) {
+      const screen = this.screens.get(item.screenId);
+      if (screen && screen.version !== version) moved.push({ screen: screen.name, reason: 'someone changed it since' });
+      else fresh.push(item);
+    }
+    const { plans, skipped } = this.planItems(actor, fresh);
+    const all = [...moved, ...skipped];
+    if (!plans.length) {
+      const why = all[0];
+      throw new UserError(409, 'too_late', why ? `Not undone. ${why.screen}: ${why.reason}.` : 'Nothing to undo.');
+    }
+    this.checkAudio(plans, confirmAudio);
+    this.batches.delete(actor.id);
+    this.send(actor, plans, `Undid: ${batch.label}`);
+    return { batchId: null, applied: plans.length, skipped: all };
+  }
+
+  private planAll(actor: Actor, changes: Change[]) {
+    const plans: Plan[] = [];
+    const skipped: ApplyResult['skipped'] = [];
+    for (const change of changes) {
+      const result = this.plan(actor, change);
+      if ('power' in result) plans.push(result);
+      else skipped.push(result);
+    }
+    return { plans, skipped };
+  }
+
+  /** Turns saved pictures into plans. Used by presets and undo. */
+  private planItems(actor: Actor, items: PresetItem[]) {
+    const plans: Plan[] = [];
+    const skipped: ApplyResult['skipped'] = [];
+    for (const item of items) {
+      const screen = this.screens.get(item.screenId);
+      if (!screen) continue;
+      const power = screen.tvs.map((tv) => ({ tv, on: item.on.includes(tv.id) })).filter((p) => p.on !== p.tv.power);
+      const box = screen.boxes.find((b) => b.id === item.boxId) ?? null;
+      const on = item.on.length > 0;
+      const live = item.contentId ? describe(catalogAt(Date.now()), item.contentId) : null;
+      const contentId = box && live && !live.ended ? item.contentId : null;
+      const picture = on && box ? { box, contentId } : { box: null, contentId: null };
+      if (!power.length && !picture.box) continue;
+      if (power.length && !this.may(actor, screen, 'screens.power')) {
+        skipped.push({ screen: screen.name, reason: "your role can't turn it on or off" });
+      } else if (picture.box && !this.may(actor, screen, 'screens.change')) {
+        skipped.push({ screen: screen.name, reason: "your role can't change it" });
+      } else {
+        plans.push({ screen, power, ...picture });
+      }
+    }
+    return { plans, skipped };
+  }
+
+  private run(actor: Actor, plans: Plan[], skipped: ApplyResult['skipped'], label: string, confirmAudio: boolean): ApplyResult {
+    this.checkAudio(plans, confirmAudio);
+    // The same screen can appear twice; undo needs its state from before the first one.
+    const before = new Map(plans.map((p) => [p.screen.id, this.capture(p.screen)]));
+    this.send(actor, plans, label);
+    const batch: Batch = {
+      id: newId('b'),
+      userId: actor.id,
+      label,
+      at: Date.now(),
+      before: [...before.values()].map((item) => ({ item, version: this.screens.get(item.screenId)!.version })),
+    };
+    if (plans.length) this.batches.set(actor.id, batch);
+    this.changed();
+    return { batchId: plans.length ? batch.id : null, applied: plans.length, skipped };
+  }
+
+  private label(plans: Plan[]): string {
+    const names = plans.map((p) => p.screen.name);
+    const where = names.length > 3 ? `${names.length} screens` : names.join(', ');
+    const first = plans[0]!;
+    if (first.contentId) return `${describe(catalogAt(Date.now()), first.contentId)!.title} on ${where}`;
+    if (first.box) return `${BOX_LABEL[first.box.kind]} on ${where}`;
+    const on = first.power[0]?.on;
+    if (first.screen.kind === 'group' && first.power.length < first.screen.tvs.length) {
+      return `${first.power.map((p) => p.tv.name).join(', ')} turned ${on ? 'on' : 'off'}`;
+    }
+    return `${where} turned ${on ? 'on' : 'off'}`;
+  }
+
+  private send(actor: Actor, plans: Plan[], label: string) {
+    if (plans.length) writeLog(this.db, actor, label);
+    for (const plan of plans) {
+      const { screen } = plan;
+      screen.version++;
+      screen.pending++;
+      screen.error = null;
+      // One command at a time per screen, so two people can't interleave input and channel.
+      screen.queue = screen.queue.then(() => this.execute(plan)).finally(() => {
+        screen.pending--;
+        this.save(screen);
+        this.changed();
+      });
+    }
+    this.changed();
+  }
+
+  private async execute({ screen, power, box, contentId }: Plan) {
+    const failed: string[] = [];
+    // A shared TV that was off may have missed a source change, so match it to the rest of the group.
+    const feed = box ?? (screen.kind === 'group' && power.some((p) => p.on) ? this.activeBox(screen) : null);
+    const attempt = async (what: string, device: { online: boolean }, fn: () => Promise<void>) => {
+      try {
+        await fn();
+        device.online = true;
+      } catch {
+        device.online = false;
+        failed.push(what);
+      }
+    };
+    await Promise.all(
+      power.map(({ tv, on }) =>
+        attempt(tv.name, tv, async () => {
+          await tv.driver.setPower(on);
+          await this.refreshTv(tv, { power: on });
+        }),
+      ),
+    );
+    if (feed) {
+      const inputs = screen.tvs
+        .filter((tv) => tv.power && !failed.includes(tv.name))
+        .map((tv) =>
+          attempt(tv.name, tv, async () => {
+            await tv.driver.setInput(feed.input);
+            await this.refreshTv(tv, { input: feed.input });
+          }),
+        );
+      const tune = box && contentId
+        ? attempt(`${BOX_LABEL[box.kind]} box`, box, async () => {
+            await box.driver.play(contentId);
+            const seen = await box.driver.read();
+            box.contentId = seen ? seen.contentId : contentId;
+          })
+        : null;
+      await Promise.all([...inputs, tune]);
+    }
+    if (failed.length) {
+      screen.error = `No answer from ${[...new Set(failed)].join(' and ')}`;
+      writeLog(this.db, null, `${screen.name}: ${screen.error}`, false);
+    }
+  }
+
+  /** Trusts what the TV reports. Falls back to the command only when it can't report. */
+  private async refreshTv(tv: Tv, sent: { power?: boolean; input?: number }) {
+    const seen = await tv.driver.read();
+    Object.assign(tv, seen ?? sent);
+  }
+
+  private save(screen: Screen) {
+    const tv = this.db.prepare('UPDATE tvs SET power = ?, input = ? WHERE id = ?');
+    const box = this.db.prepare('UPDATE boxes SET content_id = ? WHERE id = ?');
+    for (const t of screen.tvs) tv.run(t.power ? 1 : 0, t.input, t.id);
+    for (const b of screen.boxes) box.run(b.contentId, b.id);
+  }
+
+  /** Asks every device that can answer what it's doing, to catch use of the real remotes. */
+  async poll() {
+    let changed = false;
+    await Promise.all(
+      [...this.screens.values()].map(async (screen) => {
+        if (screen.pending) return;
+        const version = screen.version;
+        const before = JSON.stringify(this.pollState(screen));
+        const seen = await Promise.all(
+          [...screen.tvs, ...screen.boxes].map(async (device) => {
+            try {
+              return { device, online: true, state: await device.driver.read() };
+            } catch {
+              return { device, online: false, state: null };
+            }
+          }),
+        );
+        // A command went out while we were asking, so these answers are already old.
+        if (screen.version !== version || this.screens.get(screen.id) !== screen) return;
+        for (const { device, online, state } of seen) Object.assign(device, state ?? {}, { online });
+        if (screen.error && seen.every((s) => s.online)) screen.error = null;
+        if (JSON.stringify(this.pollState(screen)) !== before) {
+          // Someone used a real remote or a device dropped off, so an older undo no longer fits.
+          screen.version++;
+          this.save(screen);
+          changed = true;
+        }
+      }),
+    );
+    if (changed) this.changed();
+  }
+
+  private pollState(s: Screen) {
+    return [s.error, s.tvs.map((t) => [t.power, t.input, t.online]), s.boxes.map((b) => [b.contentId, b.online])];
+  }
+
+  /** Resolves when every command sent so far has finished. */
+  async idle() {
+    await Promise.all([...this.screens.values()].map((s) => s.queue));
+  }
+
+  hasDevice(id: string) {
+    return [...this.screens.values()].some((s) => [...s.tvs, ...s.boxes].some((d) => d.id === id));
+  }
+}

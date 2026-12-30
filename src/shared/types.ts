@@ -1,0 +1,231 @@
+/** Types and rules shared by the server and the web app. */
+
+export const PERMISSIONS = {
+  'screens.change': 'Change channel or source',
+  'screens.power': 'Turn TVs on and off',
+  'group.control': 'Control the shared TV group',
+  'presets.use': 'Use presets',
+  'presets.edit': 'Create and edit presets',
+  'log.view': 'Read the activity log',
+  'users.manage': 'Add people and assign roles',
+  'layout.edit': 'Edit the floor plan and devices',
+  'roles.manage': 'Edit roles',
+} as const;
+
+export type Permission = keyof typeof PERMISSIONS;
+export const ALL_PERMISSIONS = Object.keys(PERMISSIONS) as Permission[];
+
+/** Admin work always needs a password sign-in, never just a tablet PIN. */
+export const PASSWORD_ONLY: readonly Permission[] = ['users.manage', 'layout.edit', 'roles.manage'];
+
+export type BoxKind = 'directv' | 'everpass' | 'roku';
+export const BOX_LABEL: Record<BoxKind, string> = {
+  directv: 'DIRECTV',
+  everpass: 'EverPass',
+  roku: 'Roku',
+};
+
+/** How Viewpoint reaches a device. IR is one-way, so it can never be confirmed. */
+export type Control = 'network' | 'cloud' | 'ir';
+export type Brand = 'LG' | 'Samsung' | 'Hisense' | 'Other';
+
+/** Size of the floor plan in plan units. Tiles and rooms are placed in these units. */
+export const PLAN = { w: 100, h: 72 } as const;
+export const TILE = { single: { w: 13, h: 14.5 }, group: { w: 27.5, h: 14.5 } } as const;
+
+export interface Area {
+  id: string;
+  name: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface TvView {
+  id: string;
+  name: string;
+  brand: Brand;
+  control: Control;
+  power: boolean;
+  /** False when the state is only the last command sent, not a reading. */
+  sure: boolean;
+  online: boolean;
+}
+
+export interface Playing {
+  contentId: string;
+  title: string;
+  detail: string;
+  /** The EverPass event finished, so the screen needs a new pick. */
+  ended: boolean;
+}
+
+export interface BoxView {
+  id: string;
+  kind: BoxKind;
+  input: number;
+  control: Control;
+  online: boolean;
+  sure: boolean;
+  playing: Playing | null;
+}
+
+export type ScreenKind = 'single' | 'group';
+
+export interface ScreenView {
+  id: string;
+  name: string;
+  areaId: string;
+  x: number;
+  y: number;
+  kind: ScreenKind;
+  /** This screen's sound can feed the speakers around the building. */
+  houseAudio: boolean;
+  tvs: TvView[];
+  boxes: BoxView[];
+  activeBoxId: string | null;
+  /** False when the input is only the last command sent. */
+  inputSure: boolean;
+  busy: boolean;
+  error: string | null;
+  /** What this signed-in person may do here. */
+  can: { change: boolean; power: boolean };
+}
+
+export interface Program {
+  title: string;
+  league: string;
+  game: boolean;
+  startsAt: number;
+  endsAt: number;
+}
+
+export interface Channel {
+  id: string;
+  number: number;
+  name: string;
+  now: Program;
+  next: Program;
+}
+
+export interface LiveEvent extends Program {
+  id: string;
+  live: boolean;
+}
+
+export interface Catalog {
+  channels: Channel[];
+  events: LiveEvent[];
+}
+
+export interface PresetItem {
+  screenId: string;
+  /** Which TVs are on. */
+  on: string[];
+  boxId: string | null;
+  contentId: string | null;
+}
+
+export interface Preset {
+  id: string;
+  name: string;
+  items: PresetItem[];
+}
+
+export interface UndoInfo {
+  batchId: string;
+  label: string;
+}
+
+export interface Snapshot {
+  siteName: string;
+  simulated: boolean;
+  now: number;
+  areas: Area[];
+  screens: ScreenView[];
+  presets: Preset[];
+  catalog: Catalog;
+  undo: UndoInfo | null;
+}
+
+export interface Change {
+  screenId: string;
+  power?: boolean;
+  /** For a shared group: only these TVs. Leave out for all of them. */
+  tvIds?: string[];
+  boxId?: string;
+  contentId?: string;
+}
+
+export interface ApplyResult {
+  batchId: string | null;
+  applied: number;
+  skipped: { screen: string; reason: string }[];
+}
+
+export interface Role {
+  id: string;
+  name: string;
+  /** Higher ranks can manage lower ones. Admin is 100. */
+  rank: number;
+  permissions: Permission[];
+  /** Limits people in this role to the areas set on their account. */
+  areaScoped: boolean;
+  builtin: boolean;
+}
+
+export interface Me {
+  id: string;
+  name: string;
+  roleId: string;
+  roleName: string;
+  rank: number;
+  permissions: Permission[];
+  via: 'password' | 'pin';
+  mustChangePassword: boolean;
+  hasPin: boolean;
+}
+
+export interface SessionInfo {
+  needsSetup: boolean;
+  demo: boolean;
+  siteName: string;
+  me: Me | null;
+  tablet: { name: string; people: { id: string; name: string }[] } | null;
+}
+
+export interface UserRow {
+  id: string;
+  name: string;
+  username: string;
+  roleId: string;
+  areaIds: string[];
+  grants: Permission[];
+  denies: Permission[];
+  active: boolean;
+  hasPin: boolean;
+}
+
+export interface TabletRow {
+  id: string;
+  name: string;
+  createdAt: number;
+}
+
+export interface LogRow {
+  id: number;
+  at: number;
+  who: string;
+  what: string;
+  ok: boolean;
+}
+
+export interface ScreenInput {
+  name: string;
+  areaId: string;
+  kind: ScreenKind;
+  houseAudio: boolean;
+  tvs: { id?: string; name: string; brand: Brand; control: 'network' | 'ir' }[];
+  boxes: { id?: string; kind: BoxKind; input: number; control: Control }[];
+}

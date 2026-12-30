@@ -1,0 +1,164 @@
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import type { Me, Permission, SessionInfo } from '../shared/types.ts';
+import { Activity } from './Activity.tsx';
+import { api } from './api.ts';
+import { useLive } from './live.ts';
+import { People } from './People.tsx';
+import { Presets } from './Presets.tsx';
+import { SetupPage } from './SetupPage.tsx';
+import { ForcedPassword, PasswordForm, Setup, SignIn } from './SignIn.tsx';
+import { Tvs } from './Tvs.tsx';
+import { Ctx, Dialog, Field, Icon, useAction, useCommands, type IconName } from './ui.tsx';
+
+type Page = 'tvs' | 'games' | 'presets' | 'activity' | 'people' | 'setup';
+const PAGES: { id: Page; label: string; icon: IconName; needs?: Permission; phoneOnly?: boolean }[] = [
+  { id: 'tvs', label: 'TVs', icon: 'tv' },
+  { id: 'games', label: 'On now', icon: 'games', phoneOnly: true },
+  { id: 'presets', label: 'Presets', icon: 'presets', needs: 'presets.use' },
+  { id: 'activity', label: 'Activity', icon: 'more', needs: 'log.view' },
+  { id: 'people', label: 'People', icon: 'more', needs: 'users.manage' },
+  { id: 'setup', label: 'Setup', icon: 'more', needs: 'layout.edit' },
+];
+
+const pageFromHash = (): Page => PAGES.find((p) => `#${p.id}` === location.hash)?.id ?? 'tvs';
+
+export function App() {
+  const [session, setSession] = useState<SessionInfo | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const refresh = useCallback(() => {
+    api<SessionInfo>('GET', '/api/session').then(
+      (s) => { setSession(s); setError(null); },
+      (e: Error) => setError(e.message),
+    );
+  }, []);
+  useEffect(refresh, [refresh]);
+
+  if (!session) {
+    return (
+      <main className="gate">
+        {error && <div className="gate-card"><p className="error">{error}</p><button type="button" onClick={refresh}>Try again</button></div>}
+      </main>
+    );
+  }
+  if (session.needsSetup) return <Setup onDone={refresh} />;
+  if (!session.me) return <SignIn session={session} onDone={refresh} />;
+  if (session.me.mustChangePassword) return <ForcedPassword onDone={refresh} />;
+  return <Shell key={session.me.id} me={session.me} onTablet={session.tablet !== null} refresh={refresh} />;
+}
+
+function Shell({ me, onTablet, refresh }: { me: Me; onTablet: boolean; refresh: () => void }) {
+  const { snapshot, connected } = useLive(refresh);
+  const { command, notify, layer } = useCommands();
+  const [page, setPage] = useState(pageFromHash);
+  const [menu, setMenu] = useState(false);
+
+  useEffect(() => {
+    const onHash = () => setPage(pageFromHash());
+    addEventListener('hashchange', onHash);
+    return () => removeEventListener('hashchange', onHash);
+  }, []);
+
+  // Tells the server someone is here, so a shared tablet only locks when it's left alone.
+  useEffect(() => {
+    let last = 0;
+    const onTouch = () => {
+      if (Date.now() - last < 60_000) return;
+      last = Date.now();
+      api('POST', '/api/touch').catch(() => {});
+    };
+    addEventListener('pointerdown', onTouch);
+    addEventListener('keydown', onTouch);
+    return () => {
+      removeEventListener('pointerdown', onTouch);
+      removeEventListener('keydown', onTouch);
+    };
+  }, []);
+
+  if (!snapshot) return <main className="gate"><p role="status">Loading the TVs</p></main>;
+
+  const pages = PAGES.filter((p) => !p.needs || me.permissions.includes(p.needs));
+  const current = pages.some((p) => p.id === page) ? page : 'tvs';
+  const signOut = () => api('POST', '/api/logout').finally(refresh);
+  const content: Record<Page, ReactNode> = {
+    tvs: <Tvs view="tvs" />,
+    games: <Tvs view="games" />,
+    presets: <Presets />,
+    activity: <Activity />,
+    people: <People />,
+    setup: <SetupPage />,
+  };
+  const link = (p: (typeof PAGES)[number], extra = '') => (
+    <a key={p.id} href={`#${p.id}`} className={extra} aria-current={current === p.id ? 'page' : undefined}>
+      <Icon name={p.icon} />
+      {p.label}
+    </a>
+  );
+
+  return (
+    <Ctx value={{ me, snapshot, command, notify, refreshSession: refresh }}>
+      <div className="shell">
+        <header className="topbar">
+          <a className="brand" href="#tvs"><img src="/icon.svg" alt="" /><span>Viewpoint</span></a>
+          <nav className="topnav" aria-label="Pages">{pages.filter((p) => !p.phoneOnly).map((p) => link(p))}</nav>
+          {snapshot.undo && (
+            <button
+              type="button"
+              className="undo"
+              title={snapshot.undo.label}
+              onClick={() => void command(`/api/undo/${snapshot.undo!.batchId}`, {}, 'Undone.')}
+            >
+              <Icon name="undo" />
+              Undo
+            </button>
+          )}
+          <button type="button" className="who" onClick={() => setMenu(true)}>
+            {me.name}
+            <small>{me.roleName}</small>
+          </button>
+        </header>
+        {!connected && <p className="banner bad" role="alert">Lost the connection to Viewpoint. What you see may be out of date. Reconnecting.</p>}
+        {snapshot.simulated && <p className="banner">Practice mode: everything here is simulated.</p>}
+        <main className={`page page-${current}`}>{content[current]}</main>
+        <nav className="tabbar" aria-label="Pages">
+          {pages.filter((p) => p.icon !== 'more').map((p) => link(p))}
+          <button type="button" onClick={() => setMenu(true)}><Icon name="more" />More</button>
+        </nav>
+      </div>
+      {layer}
+      {menu && (
+        <Dialog title={me.name} onClose={() => setMenu(false)}>
+          <nav className="menu-links" onClick={() => setMenu(false)}>{pages.filter((p) => p.icon === 'more').map((p) => link(p))}</nav>
+          <Account me={me} notify={(t) => { setMenu(false); notify(t); refresh(); }} />
+          <footer>
+            <button type="button" className="big" onClick={() => void signOut()}>{onTablet ? 'Switch person' : 'Sign out'}</button>
+          </footer>
+        </Dialog>
+      )}
+    </Ctx>
+  );
+}
+
+function Account({ me, notify }: { me: Me; notify: (text: string) => void }) {
+  const [open, setOpen] = useState<'password' | 'pin' | null>(null);
+  const [pin, setPin] = useState('');
+  const { busy, note, run } = useAction();
+  if (me.via === 'pin') return <p className="muted">Sign in with your password to change it or your PIN.</p>;
+  if (open === 'password') return <PasswordForm onDone={() => notify('Password saved. Other devices were signed out.')} />;
+  if (open === 'pin') {
+    return (
+      <form onSubmit={(e) => { e.preventDefault(); void run(() => api('POST', '/api/me/pin', { pin }).then(() => notify('PIN saved.'))); }}>
+        <Field label="New PIN" hint="4 to 8 digits. It only works on approved tablets.">
+          <input type="password" inputMode="numeric" autoComplete="off" value={pin} maxLength={8} onChange={(e) => setPin(e.target.value.replace(/\D/g, ''))} autoFocus />
+        </Field>
+        {note}
+        <button className="primary big" disabled={busy || pin.length < 4}>Save PIN</button>
+      </form>
+    );
+  }
+  return (
+    <div className="row">
+      <button type="button" onClick={() => setOpen('password')}>Change password</button>
+      <button type="button" onClick={() => setOpen('pin')}>{me.hasPin ? 'Change PIN' : 'Set a PIN'}</button>
+    </div>
+  );
+}
