@@ -198,7 +198,8 @@ test('guessing from many outside addresses is slowed, without locking out the ba
   expect(statuses.filter((s) => s === 401)).toHaveLength(30);
   expect(statuses.at(-1)).toBe(429);
   expect((await t.browser().login('manager')).status).toBe(200);
-});
+  // Dozens of deliberately slow password checks can pass the usual 5 seconds on a busy machine.
+}, 20_000);
 
 test('secrets are encrypted in the database and tied to their owner', async () => {
   const t = await start();
