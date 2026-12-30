@@ -1,3 +1,5 @@
+<!-- This repository is public. No real names, business or network details, secrets or real screenshots. See CLAUDE.md. -->
+
 ## What changes for the people using it
 
 ## Files and shared pieces touched
