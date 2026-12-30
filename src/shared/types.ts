@@ -6,6 +6,7 @@ export const PERMISSIONS = {
   'group.control': 'Control the shared TV group',
   'presets.use': 'Use presets',
   'presets.edit': 'Create and edit presets',
+  'audio.control': 'Change volume and music',
   'log.view': 'Read the activity log',
   'users.manage': 'Add people and assign roles',
   'layout.edit': 'Edit the floor plan and devices',
@@ -216,11 +217,11 @@ export interface Role {
 export const ROLE_TEMPLATES: Role[] = [
   {
     id: 'manager', name: 'Manager', rank: 50, areaScoped: false,
-    permissions: ['screens.change', 'screens.power', 'group.control', 'presets.use', 'presets.edit', 'log.view', 'users.manage'],
+    permissions: ['screens.change', 'screens.power', 'group.control', 'presets.use', 'presets.edit', 'audio.control', 'log.view', 'users.manage'],
   },
   {
     id: 'shift-lead', name: 'Shift lead', rank: 30, areaScoped: false,
-    permissions: ['screens.change', 'screens.power', 'group.control', 'presets.use'],
+    permissions: ['screens.change', 'screens.power', 'group.control', 'presets.use', 'audio.control'],
   },
   { id: 'staff', name: 'Staff', rank: 10, areaScoped: true, permissions: ['screens.change'] },
 ];
@@ -285,4 +286,74 @@ export interface ScreenInput {
   houseAudio: boolean;
   tvs: { id?: string; name: string; brand: Brand; control: 'network' | 'ir' }[];
   boxes: { id?: string; kind: BoxKind; input: number; control: Control }[];
+}
+
+/** Speaker systems with a documented control interface. See docs/plan.md for the ones left out. */
+export const AUDIO_LABEL = {
+  bluos: 'Bluesound (BluOS)',
+  heos: 'Denon or Marantz (HEOS)',
+  sonos: 'Sonos',
+} as const;
+export type AudioKind = keyof typeof AUDIO_LABEL;
+
+export interface AudioState {
+  /** Null when the player's volume is fixed, so it's set on the amplifier instead. */
+  volume: number | null;
+  muted: boolean;
+  playing: boolean;
+}
+
+export interface AudioZoneView {
+  id: string;
+  name: string;
+  kind: AudioKind;
+  /** Null when these speakers aren't tied to one room. */
+  areaId: string | null;
+  /** The last thing the speaker reported. Null until it has answered once. */
+  state: AudioState | null;
+  online: boolean;
+  busy: boolean;
+  error: string | null;
+  can: boolean;
+}
+
+/** What the web app receives: every TV, and every speaker zone. */
+export interface LiveState extends Snapshot {
+  audio: AudioZoneView[];
+  audioSimulated: boolean;
+}
+
+export interface AudioChange {
+  volume?: number;
+  muted?: boolean;
+  playing?: boolean;
+}
+
+export interface AudioZoneInput {
+  name: string;
+  kind: AudioKind;
+  areaId: string | null;
+  /** Network address. Empty for Sonos, which is reached through its cloud. */
+  address: string;
+  /** Which player at that address, in the maker's own numbering. */
+  ref: string;
+}
+export type AudioZoneRow = AudioZoneInput & { id: string };
+
+export interface FoundSpeaker {
+  ref: string;
+  name: string;
+}
+
+/** A speaker found by searching the network. */
+export interface NearbySpeaker extends FoundSpeaker {
+  kind: AudioKind;
+  address: string;
+  added: boolean;
+}
+
+export interface SonosStatus {
+  connected: boolean;
+  clientId: string;
+  redirectUri: string;
 }
