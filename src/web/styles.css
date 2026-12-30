@@ -28,6 +28,7 @@ h1 { font-size: 1.5rem; }
 h2 { font-size: 1.125rem; }
 h3 { font-size: 1rem; }
 b { font-weight: 600; }
+a { color: var(--orange); overflow-wrap: anywhere; }
 ul, ol { list-style: none; padding: 0; }
 .icon { flex: none; }
 .muted { color: var(--muted); }
