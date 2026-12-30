@@ -111,6 +111,20 @@ Open **Sound** and choose **Add speakers**. Viewpoint looks for Bluesound and HE
 - **Undo** and presets cover TVs only, not sound.
 - Roles need **Change volume and music**. Roles you made before this was added don't have it, so turn it on under **People**.
 
+### Try your first real speaker
+
+Nobody has tried Viewpoint on a real speaker yet. Do this once for each brand, when the room is empty and the volume is low.
+
+1. Play some music from the maker's own app.
+2. Open **Sound**, choose **Add speakers**, and add the speaker. Note whether it was found or you had to type its address.
+3. Check that the card shows the same volume as the maker's app.
+4. Move the volume a little, then press **Mute**, **Unmute**, **Pause** and **Play**. Listen each time. On Bluesound, check **Mute** first, because the maker's instructions contradict themselves about it.
+5. Change the volume in the maker's app. The card should follow within 30 seconds, or about a minute for Sonos.
+6. If the speaker is grouped with others, check which ones change. Volume and mute should change only the one you picked. Pause and play affect its whole group.
+7. Unplug the speaker, then change its volume in Viewpoint. The card should say **No answer**. Plug it back in, and the card should recover by itself.
+
+Write down the model, its software version and any step that went wrong, and add them to [the plan](docs/plan.md#sound). Leave out addresses and serial numbers.
+
 ### Good to know about the installer
 
 - It uses port 8080, or the next free one up to 8099. Choose your own with `--port 9000`.
