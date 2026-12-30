@@ -64,7 +64,7 @@ Put the Viewpoint server on the same network as the TVs. It talks to them direct
 | LG smart TV (webOS) | Allow turning it on over the network, often called **TV On With Mobile** or **Mobile TV On** | Choose **Yes** on the TV when it asks |
 | Sony BRAVIA | In the network settings, turn on **Pre-Shared Key** under IP control and make one up. Turn on **Control remotely** | Enter the Pre-Shared Key |
 | Samsung business display | Turn on network standby | Enter its PIN, if it has one |
-| Samsung home TV, Hisense, Roku TV | Not supported over the network. [Here's why](docs/plan.md#what-each-vendor-allows) | They need infrared, which isn't built yet |
+| Samsung home TV, Hisense, Roku TV | Use [infrared](#tvs-that-need-infrared). [Here's why](docs/plan.md#what-each-vendor-allows) | Choose **Another TV, by infrared** |
 
 What to expect:
 
@@ -73,6 +73,17 @@ What to expect:
 - TVs you haven't connected stay simulated and are marked **Practice**.
 - If a TV won't turn on, check its network setting above. It also has to be on the same network as the server, because the wake-up signal doesn't cross into another one.
 - The DIRECTV, EverPass and Roku boxes are never contacted. Viewpoint only switches the TV to their input.
+
+### TVs that need infrared
+
+For these you need a Global Caché infrared sender on the same network, such as an iTach IP2IR, Flex or Global Connect. One sender has up to three outputs, and each output controls one TV.
+
+1. Give the sender a fixed address in your router.
+2. Stick one of its emitters over the TV's remote sensor and plug it into an output.
+3. In **Setup**, tap the TV, choose **Connect a real TV**, then **Another TV, by infrared**. Pick the brand, the sender's address and the output, and say whether the TV is on.
+4. Try on, off and each input while you watch the TV.
+
+Infrared only goes one way. Viewpoint shows the last thing it sent, marked **Last sent**, and can't notice if someone uses the TV's own remote. After turning a TV on, it waits 12 seconds before switching the input, because TVs ignore their remote while they start. HDMI 4 isn't available on Roku TVs.
 
 ### Good to know about the installer
 
@@ -128,7 +139,7 @@ Put it behind HTTPS before real staff use it over Wi-Fi. That is part of phase 2
 - `src/shared`: types and permissions used by both sides
 - `src/server/engine.ts`: checks every command, sends it, tracks what each device reports, and handles undo and presets
 - `src/server/devices.ts`: the small interface each device driver implements, and the simulator
-- `src/server/drivers/`: real TVs. `lan.ts` does the waking, waiting and checking for every brand, and each brand has one file for its protocol
+- `src/server/drivers/`: real TVs. `lan.ts` does the waking, waiting and checking for every brand, and each brand has one file for its protocol. `infrared.ts` holds the infrared codes and the Global Caché sender
 - `src/server/auth.ts`: passwords, PINs, sessions, roles
 - `src/server/app.ts`: the web API and the live update stream
 - `src/web`: the React app

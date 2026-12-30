@@ -1,33 +1,41 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { DeviceProblem, NoAnswer, Simulator } from '../src/server/devices.ts';
 import type { TvNetwork } from '../src/server/drivers/index.ts';
+import { checkGateway, InfraredTv } from '../src/server/drivers/infrared.ts';
 import { LanTv } from '../src/server/drivers/lan.ts';
 import { Sony } from '../src/server/drivers/sony.ts';
 import { Engine } from '../src/server/engine.ts';
 import { start } from './helpers.ts';
-import { fakeSony } from './tvs.ts';
+import { fakeSender, fakeSony } from './tvs.ts';
 
 /** Connecting a real TV in Setup and using it like any other. The TV speaks Sony's protocol on this computer. */
 const HOST = '192.168.1.50';
 const KEY = 'made-up-key';
 let tv: Awaited<ReturnType<typeof fakeSony>>;
 let t: Awaited<ReturnType<typeof start>>;
+let sender: Awaited<ReturnType<typeof fakeSender>>;
 let network: TvNetwork;
 const closed = vi.fn();
 beforeEach(async () => {
   closed.mockClear();
   tv = await fakeSony(KEY);
+  sender = await fakeSender();
   const sony = (secret: string | null) => new Sony('127.0.0.1', secret ?? '', tv.port);
   network = {
     driver: (link, asleep) => {
+      if (link.protocol === 'ir') return new InfraredTv({ ...link, host: '127.0.0.1' }, !asleep, { port: sender.port, starting: 30 });
       const driver = new LanTv(link.host, sony(link.secret), { asleep, step: 5, powerWait: 200, inputWait: 200, wake: async () => {} });
       return Object.assign(driver, { close: closed });
     },
     pair: (_protocol, _host, code) => sony(code).pair(),
+    checkGateway: (_host) => checkGateway('127.0.0.1', sender.port),
   };
   t = await start(0, false, true, network);
 });
-afterEach(() => tv.close());
+afterEach(async () => {
+  await tv.close();
+  await sender.close();
+});
 
 const link = { protocol: 'sony', host: HOST, code: KEY };
 
@@ -69,7 +77,7 @@ test("a TV's key and address stay out of what staff receive", async () => {
   const admin = await t.as('admin');
   await admin.call('POST', '/api/tvs/bar-1-tv/link', link);
   const links = (await admin.call('GET', '/api/tv-links')).body;
-  expect(links).toEqual([{ tvId: 'bar-1-tv', protocol: 'sony', host: HOST, model: 'Sony FW-55TEST', canWake: true }]);
+  expect(links).toEqual([{ tvId: 'bar-1-tv', protocol: 'sony', host: HOST, output: null, codes: null, model: 'Sony FW-55TEST', canWake: true }]);
   const seen = JSON.stringify([await (await t.as('staff')).state(), (await admin.call('GET', '/api/log')).body]);
   expect(seen).not.toContain(HOST);
   expect(JSON.stringify([seen, links])).not.toContain(KEY);
@@ -145,5 +153,51 @@ test('connections survive a restart and floor plan edits, and end with the TV', 
   expect(again['screens'].get('bar-1')!.tvs[0]).toMatchObject({ simulated: false, sure: false });
   await admin.call('DELETE', '/api/screens/bar-1');
   expect(closed).toHaveBeenCalledTimes(1);
+  expect((await admin.call('GET', '/api/tv-links')).body).toEqual([]);
+});
+
+// The fake sender really listens on this computer, so the driver is pointed there whatever address was typed.
+const infrared = { codes: 'hisense', host: HOST, output: 2, on: true };
+
+test('connect a TV by infrared: commands go out, and nothing is claimed as known', async () => {
+  const admin = await t.as('admin');
+  expect((await admin.call('POST', '/api/tvs/bar-6-tv/infrared', infrared)).status).toBe(200);
+  // It's on, but Viewpoint has no idea which input it shows.
+  expect(await admin.screen('bar-6')).toMatchObject({ activeBoxId: null, inputSure: false, tvs: [{ power: true, sure: false, simulated: false, control: 'ir' }] });
+  const { body } = await admin.apply([{ screenId: 'bar-6', power: false }]);
+  await t.engine.idle();
+  await admin.apply([{ screenId: 'bar-6', boxId: 'bar-6-everpass' }]);
+  await t.engine.idle();
+  expect(sender.sent).toEqual(['1:2 20df4eb1', '1:2 20df8e71', '1:2 20dfbe41']);
+  expect(await admin.screen('bar-6')).toMatchObject({ activeBoxId: 'bar-6-everpass', error: null, tvs: [{ power: true, sure: false }] });
+  await t.engine.poll();
+  expect((await admin.screen('bar-6')).tvs[0]!.sure).toBe(false);
+  expect((await admin.call('POST', `/api/undo/${body.batchId}`)).status).toBe(409);
+});
+
+test('a dead infrared sender is reported, and the last thing sent stays', async () => {
+  const admin = await t.as('admin');
+  await admin.call('POST', '/api/tvs/bar-6-tv/infrared', infrared);
+  await sender.close();
+  await admin.apply([{ screenId: 'bar-6', power: false }]);
+  await t.engine.idle();
+  expect(await admin.screen('bar-6')).toMatchObject({ error: "Bar 6 wasn't reached, because its infrared sender didn't answer", tvs: [{ power: true }] });
+  expect((await admin.call('POST', '/api/tvs/bar-1-tv/infrared', { ...infrared, output: 1 })).body.code).toBe('no_answer');
+});
+
+test('infrared setup is checked like the rest', async () => {
+  const admin = await t.as('admin');
+  expect((await (await t.as('manager')).call('POST', '/api/tvs/bar-6-tv/infrared', infrared)).status).toBe(403);
+  for (const bad of [{ host: '8.8.8.8' }, { output: 4 }, { codes: 'toString' }]) {
+    expect((await admin.call('POST', '/api/tvs/bar-6-tv/infrared', { ...infrared, ...bad })).status).toBe(400);
+  }
+  await admin.call('POST', '/api/tvs/bar-6-tv/infrared', infrared);
+  expect((await admin.call('POST', '/api/tvs/bar-1-tv/infrared', infrared)).body.code).toBe('taken');
+  // Moving to the network replaces infrared, and disconnecting removes whichever there is.
+  await admin.call('POST', '/api/tvs/bar-6-tv/link', link);
+  expect((await admin.call('GET', '/api/tv-links')).body).toMatchObject([{ tvId: 'bar-6-tv', protocol: 'sony', output: null }]);
+  await admin.call('POST', '/api/tvs/bar-6-tv/infrared', infrared);
+  expect((await admin.call('GET', '/api/tv-links')).body).toMatchObject([{ protocol: 'ir', output: 2, model: 'Hisense by infrared' }]);
+  await admin.call('DELETE', '/api/tvs/bar-6-tv/link');
   expect((await admin.call('GET', '/api/tv-links')).body).toEqual([]);
 });

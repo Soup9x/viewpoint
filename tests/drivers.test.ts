@@ -1,10 +1,11 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import { DeviceProblem, NoAnswer } from '../src/server/devices.ts';
+import { checkGateway, InfraredTv } from '../src/server/drivers/infrared.ts';
 import { cleanMac, isLocalAddress, LanTv, wakeOnLan, type Protocol } from '../src/server/drivers/lan.ts';
 import { LgWebos } from '../src/server/drivers/lg.ts';
 import { SamsungMdc } from '../src/server/drivers/samsung.ts';
 import { Sony } from '../src/server/drivers/sony.ts';
-import { fakeLg, fakeSamsung, fakeSony, selfSigned } from './tvs.ts';
+import { fakeLg, fakeSamsung, fakeSender, fakeSony, selfSigned } from './tvs.ts';
 
 const HOST = '127.0.0.1';
 const quick = { step: 5, powerWait: 300, inputWait: 300, wake: async () => {} };
@@ -151,4 +152,22 @@ test('only addresses on a local network are accepted', () => {
 
 test('the wake-up packet can be sent from here', async () => {
   await expect(wakeOnLan(['aa:bb:cc:00:11:22'], '192.168.255.254')).resolves.toBeUndefined();
+});
+
+test('infrared: waits for a TV to start, tries again when the sender is busy, and never guesses', async () => {
+  const sender = later(await fakeSender({ busy: 1 }));
+  const tv = new InfraredTv({ protocol: 'ir', host: HOST, output: 1, codes: 'roku' }, false, { port: sender.port, starting: 200 });
+  const began = Date.now();
+  await tv.setPower(true);
+  await tv.setInput(1);
+  expect(Date.now() - began).toBeGreaterThanOrEqual(195);
+  expect(sender.sent).toEqual(['1:1 57e36897', '1:1 57e3847b']);
+  expect(await tv.read()).toBeNull();
+  await expect(tv.setInput(4)).rejects.toThrow('no infrared code for HDMI 4');
+});
+
+test('infrared: a gateway without infrared outputs is refused', async () => {
+  const wrong = later(await fakeSender({ outputs: 'SERIAL' }));
+  await expect(checkGateway(HOST, wrong.port)).rejects.toThrow('no infrared outputs');
+  await expect(checkGateway(HOST, 1)).rejects.toThrow("didn't answer");
 });

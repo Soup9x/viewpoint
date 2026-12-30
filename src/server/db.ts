@@ -77,6 +77,14 @@ const MIGRATIONS = [
     secret TEXT, macs TEXT NOT NULL, model TEXT NOT NULL
   ) STRICT;
   `,
+  // Real TVs reached by infrared, through one output of a gateway on the network.
+  `
+  CREATE TABLE ir_links (
+    tv_id TEXT PRIMARY KEY REFERENCES tvs(id) ON DELETE CASCADE,
+    codes TEXT NOT NULL, host TEXT NOT NULL, output INTEGER NOT NULL,
+    UNIQUE (host, output)
+  ) STRICT;
+  `,
 ];
 
 export function openDb(file: string): Db {

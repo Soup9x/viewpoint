@@ -55,7 +55,7 @@ const poller = setInterval(async () => {
 const port = Number(args.port);
 await app.listen({ port, host: args.lan ? '0.0.0.0' : '127.0.0.1' });
 
-const { n: real } = db.prepare('SELECT COUNT(*) AS n FROM tv_links').get() as { n: number };
+const { n: real } = db.prepare('SELECT (SELECT COUNT(*) FROM tv_links) + (SELECT COUNT(*) FROM ir_links) AS n').get() as { n: number };
 const running = `Viewpoint is running. ${real ? `Real TVs connected: ${real}.` : 'Every TV is simulated until you connect one in Setup.'}`;
 if (process.env.VIEWPOINT_CONTAINER === '1') {
   // Addresses in here belong to the container, so the installer prints the real one.

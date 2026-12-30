@@ -151,3 +151,34 @@ export async function fakeSamsung({ id = 0, pin, tls }: { id?: number; pin?: str
   };
   return tv;
 }
+
+/** A Global Caché infrared sender. `sent` holds each output and the 32-bit code that was flashed. */
+export async function fakeSender({ busy = 0, outputs = 'IR' } = {}) {
+  const sockets = new Set<Socket>();
+  const server = createTcp((socket) => {
+    sockets.add(socket);
+    socket.on('error', () => {});
+    socket.on('close', () => sockets.delete(socket));
+    let text = '';
+    socket.on('data', (d) => {
+      text += d;
+      if (!text.endsWith('\r')) return;
+      const [command, output, id, frequency, repeat, offset, ...rest] = text.trim().split(',');
+      text = '';
+      if (command === 'getdevices') return socket.write(`device,0,0 ETHERNET\rdevice,1,3 ${outputs}\rendlistdevices\r`);
+      const times = rest.map(Number);
+      const valid = command === 'sendir' && Number(frequency) === 38000 && Number(repeat) <= 20 && Number(offset) === 1 && times.length === 68 && times.every((n) => n >= 4 && n <= 50000);
+      if (!valid) return socket.write(`ERR_${output},001\r`);
+      if (tv.busy-- > 0) return socket.write(`busyir,${output},${id}\r`);
+      let code = 0;
+      for (let i = 2; i < 66; i += 2) code = code * 2 + (times[i + 1]! > 40 ? 1 : 0);
+      tv.sent.push(`${output} ${code.toString(16)}`);
+      socket.write(`completeir,${output},${id}\r`);
+    });
+  });
+  const tv = {
+    port: await listen(server), sent: [] as string[], busy,
+    close: () => new Promise<void>((r) => { server.close(() => r()); for (const s of sockets) s.destroy(); }),
+  };
+  return tv;
+}

@@ -5,7 +5,7 @@
 | Phase | What it adds | Needs first |
 | --- | --- | --- |
 | 1. App with simulated TVs | Power, inputs, layout drawing, accounts, roles, presets, activity log | Built, in trial |
-| 2. Pilot | Real power and input control on one TV of each brand, plus HTTPS | LG, Sony and Samsung business drivers are built. Needs TV models, a server and a device network to try them on |
+| 2. Pilot | Real power and input control on one TV of each brand, plus HTTPS | LG, Sony and Samsung business drivers and infrared are built. Needs TV models, a server and a device network to try them on |
 | 3. Launch | Power and inputs for every standalone TV, and power for the shared group | Any infrared hardware the pilot calls for |
 | 4. Channels and events | DIRECTV channels and EverPass events | DIRECTV's written permission, EverPass API access |
 | 5. Shared group and extras | Input switching for a group of TVs fed by one switch or matrix, Roku by infrared, sound | Equipment models |
@@ -14,11 +14,11 @@
 ## Known gaps
 
 - The LG, Sony and Samsung business drivers have only met the pretend TVs in `tests/tvs.ts`. Check on real ones: pairing, waking from off, how long each step takes, and what each reports while off.
-- No infrared, so Hisense, Roku and Samsung home TVs can't be controlled yet. They stay simulated.
+- Infrared has only met a pretend Global Caché sender. The Hisense codes come from Hisense's own document. The Samsung, Roku and LG ones come from public lists and may not fit every model. Check each on a real TV.
+- Infrared codes are built in per brand. There's no way yet to learn one from a remote, and no Roku TV code for HDMI 4.
 - TVs are added by typing an address. Nothing searches the network for them.
 - An encrypted TV connection isn't checked against a known certificate, because TVs sign their own. Someone already on the TV network could pose as a TV and collect its key.
 - TV keys and PINs are stored unencrypted in the database, so protect it and its backups.
-- Someone in an area-limited custom role that can add people could give a new person more areas than they have. `checkReach` in `src/server/app.ts` compares permissions but not areas.
 - No HTTPS. Sign-ins travel unencrypted, so use it only on a trusted network and with throwaway passwords.
 - No scheduled backup. The installer makes a copy only before an update.
 - The shared group's input is simulated as if its TVs switch it. In reality a switch or matrix in front of them probably does.
@@ -41,9 +41,9 @@ Read on 2026-12-30. This is research, not legal advice. Check the source again b
 | --- | --- | --- |
 | DIRECTV | The only published [command document](https://blog.solidsignal.com/docs/DTV-MD-0359-DIRECTV_SHEF_Command_Set-V1.3.C.pdf), from 2011, is for personal, non-commercial use unless DIRECTV agrees in writing. The [commercial agreement](https://www.directv.com/legal/directv-commercial-customer-agreement-satellite/) also bars adding anything on screen. | Infrared until there is written permission. No overlays, ever. |
 | EverPass | A cloud [Control API](https://help.everpass.com/hc/en-us/articles/42548145244567-EverPass-Control-API-For-Integrators-and-Customers) exists. EverPass reviews each request for access. | Official API only. |
-| Roku | [Network commands](https://developer.roku.com/dev/docs/external-control-api) may not come from third-party platforms. This may cover Roku-based Hisense TVs too. | Infrared only. Streaming sticks have no infrared receiver. |
+| Roku | [Network commands](https://developer.roku.com/dev/docs/external-control-api) may not come from third-party platforms. This may cover Roku-based Hisense TVs too. | Infrared only, built for Roku TVs. Streaming sticks have no infrared receiver. |
 | LG TVs | Local network control with a one-time approval on the TV. [Home Assistant](https://www.home-assistant.io/integrations/webostv/) switches inputs on webOS 2.0 or later. Some models had a [pairing security hole](https://thehackernews.com/2026/10/lg-smart-tvs-vulnerable-to-pre-auth.html) fixed in October 2026, so keep their software current. | Local network, built. Infrared as fallback. |
 | Sony BRAVIA TVs | Sony publishes a [REST API](https://pro-bravia.sony.net/remote-display-control/rest-api/reference) unlocked by a key set on the TV. | Local network, built. |
 | Samsung business displays | Samsung's display protocol, [MDC](https://pypi.org/project/python-samsung-mdc/), works over the network and reports power and input. | Local network, built. |
-| Samsung home TVs | Samsung's [IP commands](https://image-us.samsung.com/SamsungUS/samsungbusiness/resources/pdfs/ip-command-list/IP-Command-List_2023.pdf) need a token given only to authorized partners. Without it, [no local command picks an input](https://www.openhab.org/addons/bindings/samsungtv). | Undecided until the pilot: SmartThings (cloud) or infrared. |
-| Hisense TVs | Depends on the TV's software: VIDAA, Google TV, Fire TV or Roku. The [VIDAA route](https://community.home-assistant.io/t/hisense-tv-mqtt-ip-control/991347) people use is unofficial. | Infrared unless a model has an official route. |
+| Samsung home TVs | Samsung's [IP commands](https://image-us.samsung.com/SamsungUS/samsungbusiness/resources/pdfs/ip-command-list/IP-Command-List_2023.pdf) need a token given only to authorized partners. Without it, [no local command picks an input](https://www.openhab.org/addons/bindings/samsungtv). | Infrared, built. SmartThings (cloud) would add feedback, undecided. |
+| Hisense TVs | Depends on the TV's software: VIDAA, Google TV, Fire TV or Roku. The [VIDAA route](https://community.home-assistant.io/t/hisense-tv-mqtt-ip-control/991347) people use is unofficial. | Infrared, built, using [Hisense's published codes](https://assets.hisense-usa.com/assets/ProductDownloads/18/5342defe83/Hisense-RS-232-and-IR-Protocol-English_2.pdf). |

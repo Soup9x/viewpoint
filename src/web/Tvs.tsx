@@ -218,7 +218,8 @@ function Tile({ screen: s, style, ...p }: TileProps & { screen: ScreenView; styl
           : s.busy ? 'Sending'
           : alert ? <><Icon name="alert" size={14} />{alert}</>
           : <>
-              <span className="tile-detail">{[detail, !snapshot.simulated && s.tvs.some((t) => t.simulated) && 'Practice'].filter(Boolean).join(' · ')}</span>
+              <span className="tile-detail">{detail}</span>
+              {!snapshot.simulated && s.tvs.some((t) => t.simulated) && <span className="practice">Practice</span>}
               {s.kind === 'group' && <span>{onCount} of {s.tvs.length} on</span>}
             </>}
       </span>

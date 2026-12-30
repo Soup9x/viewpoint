@@ -139,12 +139,15 @@ export class Engine {
     this.areas = all('SELECT * FROM areas ORDER BY y, x') as unknown as Area[];
     this.fixtures = all('SELECT id, kind, label, x, y, w, h FROM fixtures ORDER BY sort') as unknown as Fixture[];
     const tvs = all('SELECT * FROM tvs ORDER BY sort');
-    const links = new Map(
-      (this.network ? all("SELECT l.* FROM tv_links l JOIN tvs t ON t.id = l.tv_id WHERE t.control = 'network'") : []).map((l) => [
-        l.tv_id as string,
-        { protocol: l.protocol, host: l.host, secret: l.secret, macs: JSON.parse(l.macs as string) } as TvLink,
-      ]),
-    );
+    const links = new Map<string, TvLink>();
+    if (this.network) {
+      for (const l of all("SELECT l.* FROM tv_links l JOIN tvs t ON t.id = l.tv_id WHERE t.control = 'network'")) {
+        links.set(l.tv_id as string, { protocol: l.protocol, host: l.host, secret: l.secret, macs: JSON.parse(l.macs as string) } as TvLink);
+      }
+      for (const l of all("SELECT l.* FROM ir_links l JOIN tvs t ON t.id = l.tv_id WHERE t.control = 'ir'")) {
+        links.set(l.tv_id as string, { protocol: 'ir', host: l.host, output: l.output, codes: l.codes } as TvLink);
+      }
+    }
     for (const [id, { driver }] of this.real) {
       if (links.has(id)) continue;
       driver.close?.();
@@ -176,9 +179,9 @@ export class Engine {
               power: t.power === 1, input: t.input as number, aim: null, online: true, sure: false,
             };
             const link = links.get(tvId);
-            const real = link && this.realDriver(tvId, link, !known.power);
+            const real = link && this.realDriver(tvId, link, t.power !== 1);
             // A real TV is only believed once it has answered.
-            if (real?.fresh) Object.assign(known, { sure: false, online: true });
+            if (real?.fresh) Object.assign(known, { power: t.power === 1, input: t.input, sure: false, online: true });
             if (!real) known.sure = control !== 'ir';
             return Object.assign(known, {
               id: tvId,

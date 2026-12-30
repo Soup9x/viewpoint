@@ -37,11 +37,24 @@ export const LINK_PROTOCOLS = {
 } as const;
 export type LinkProtocol = keyof typeof LINK_PROTOCOLS;
 
+/** TVs with known infrared codes, for the ones the network can't control. */
+export const IR_CODES = {
+  samsung: 'Samsung',
+  hisense: 'Hisense',
+  roku: 'Roku TV (TCL and others)',
+  lg: 'LG',
+} as const;
+export type IrCodes = keyof typeof IR_CODES;
+
 /** For people who set up devices. Keys and PINs never leave the server. */
 export interface TvLinkRow {
   tvId: string;
-  protocol: LinkProtocol;
+  protocol: LinkProtocol | 'ir';
+  /** The TV's own address, or its infrared sender's. */
   host: string;
+  /** Infrared only: which output on the sender, and whose codes. */
+  output: number | null;
+  codes: IrCodes | null;
   model: string;
   /** False when Viewpoint doesn't know the hardware address it needs to wake the TV. */
   canWake: boolean;
