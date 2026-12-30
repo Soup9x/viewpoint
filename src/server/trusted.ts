@@ -1,6 +1,6 @@
 import { X509Certificate, createPrivateKey } from 'node:crypto';
 import { Resolver } from 'node:dns/promises';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import { createSecureContext, type SecureContext } from 'node:tls';
 import type { DnsMethod, TrustedAddress } from '../shared/types.ts';
@@ -19,6 +19,8 @@ import { certificateRequest, isLocalName, newKey, pem, save } from './tls.ts';
 const LETS_ENCRYPT = 'https://acme-v02.api.letsencrypt.org/directory';
 const HOUR = 3600_000;
 const RETRY = 6 * HOUR;
+/** Trouble on the way to Let's Encrypt. The DNS record was never judged, so it can be checked again. */
+const NOT_JUDGED = ['unreachable', 'inspected', 'slow'];
 
 interface State {
   /** Identifies this install to Let's Encrypt. */
@@ -73,10 +75,25 @@ export class Trusted {
   constructor(options: TrustedOptions) {
     this.options = options;
     this.file = join(options.dir, 'trusted.json');
-    this.state = existsSync(this.file)
-      ? (JSON.parse(readFileSync(this.file, 'utf8')) as State)
-      : { account: pem(newKey()), name: null, method: 'cloudflare' };
-    this.use(this.state.current);
+    this.state = { account: pem(newKey()), name: null, method: 'cloudflare' };
+    if (!existsSync(this.file)) return;
+    try {
+      const saved = JSON.parse(readFileSync(this.file, 'utf8')) as State;
+      createPrivateKey(saved.account);
+      this.use(saved.current);
+      this.state = saved;
+    } catch (err) {
+      // Staff still need to control the TVs, so a damaged file must not stop Viewpoint from starting.
+      console.error(err);
+      this.context = undefined;
+      try {
+        renameSync(this.file, `${this.file}.damaged`);
+      } catch (failed) {
+        console.error(failed);
+      }
+      this.state.problem = 'The saved certificate was damaged, so Viewpoint set it aside. Enter the name again to get a new one.';
+      options.log('The trusted certificate was damaged and has to be set up again in Setup', false);
+    }
   }
 
   // ---- Using it ----
@@ -124,8 +141,8 @@ export class Trusted {
   /** Only once renewal is overdue, so a single bad night doesn't worry anyone. */
   warning(): string | null {
     const dates = this.dates();
-    if (!dates) return null;
-    const { name, method } = this.state;
+    const { name, method, problem } = this.state;
+    if (!dates) return !name && problem ? `${problem} It's in Setup, under Trusted web address.` : null;
     const now = Date.now();
     if (now >= dates.until) return `The certificate for ${name} has run out, so devices will refuse to open it. Renew it in Setup.`;
     const grace = method === 'manual' ? 0 : (dates.until - dates.renew) / 3;
@@ -211,13 +228,17 @@ export class Trusted {
   private async collect(order: Order) {
     const name = this.state.name!;
     const key = newKey();
-    // Whatever happens next, this order can't be used twice.
-    this.update({ order: undefined });
-    const cert = await this.acme().finish(order, certificateRequest(name, key));
+    let cert: string;
+    try {
+      cert = await this.acme().finish(order, certificateRequest(name, key));
+    } catch (err) {
+      if (!(err instanceof UserError && NOT_JUDGED.includes(err.code))) this.update({ order: undefined });
+      throw err;
+    }
     if (!new X509Certificate(cert).checkHost(name)) throw new UserError(502, 'refused', "Let's Encrypt sent a certificate for a different name.");
     const current = { name, key: pem(key), cert };
     this.use(current);
-    this.update({ current, problem: undefined, tryAfter: undefined });
+    this.update({ current, order: undefined, problem: undefined, tryAfter: undefined });
     this.options.log(`Got a trusted certificate for ${name}`, true);
   }
 
@@ -228,8 +249,13 @@ export class Trusted {
     } catch (err) {
       if (!(err instanceof UserError)) console.error(err);
       const problem = err instanceof UserError ? err.message : 'Something went wrong while getting the certificate. Try again.';
-      this.update({ problem, tryAfter: Date.now() + RETRY });
-      this.options.log(`Could not get a trusted certificate for ${this.state.name}. ${problem}`, false);
+      // Nothing waits for this, so an error in here, such as a full disk, would take the whole app down.
+      try {
+        this.update({ problem, tryAfter: Date.now() + RETRY });
+        this.options.log(`Could not get a trusted certificate for ${this.state.name}. ${problem}`, false);
+      } catch (failed) {
+        console.error(failed);
+      }
     } finally {
       this.working = false;
     }

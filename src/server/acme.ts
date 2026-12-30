@@ -25,6 +25,8 @@ const INSPECTED = new Set([
   'SELF_SIGNED_CERT_IN_CHAIN', 'DEPTH_ZERO_SELF_SIGNED_CERT',
 ]);
 
+const WRONG_TIME = new Set(['CERT_HAS_EXPIRED', 'CERT_NOT_YET_VALID']);
+
 /** `fetch` that says what is wrong in words an admin can act on. */
 export async function reach(url: string, init: RequestInit = {}): Promise<Response> {
   try {
@@ -34,6 +36,9 @@ export async function reach(url: string, init: RequestInit = {}): Promise<Respon
     const code = ((err as Error).cause as { code?: string } | undefined)?.code ?? '';
     if (INSPECTED.has(code)) {
       throw new UserError(502, 'inspected', `Something on your network, probably the firewall, is opening encrypted traffic to ${host}. Exempt ${host} from SSL inspection for this server, then try again.`);
+    }
+    if (WRONG_TIME.has(code)) {
+      throw new UserError(502, 'unreachable', `This server can't trust ${host} because the dates don't add up. Check that the server's clock is right.`);
     }
     throw new UserError(502, 'unreachable', `This server can't reach ${host}. Check that it has internet access and that the firewall allows it.`);
   }
@@ -72,6 +77,7 @@ export class Acme {
     });
     this.nonce = res.headers.get('replay-nonce') ?? '';
     if (res.ok) return res;
+    if (res.status >= 500) throw unwell();
     const problem = (await res.json().catch(() => ({}))) as Problem;
     if (problem.type?.endsWith(':badNonce') && again > 0) return this.post(url, payload, again - 1);
     throw refused(problem);
@@ -85,7 +91,7 @@ export class Acme {
   private async open() {
     if (this.account) return;
     const res = await reach(this.directoryUrl);
-    if (!res.ok) throw new UserError(502, 'unreachable', "Let's Encrypt isn't answering properly right now. Try again later.");
+    if (!res.ok) throw unwell();
     this.directory = (await res.json()) as Directory;
     this.account = (await this.post(this.directory.newAccount, { termsOfServiceAgreed: true })).headers.get('location') ?? '';
   }
@@ -137,4 +143,5 @@ export class Acme {
   }
 }
 
+const unwell = () => new UserError(502, 'unreachable', "Let's Encrypt isn't answering properly right now. Try again later.");
 const refused = (p: Problem) => new UserError(502, 'refused', `Let's Encrypt said no: ${(p.detail ?? 'it gave no reason.').slice(0, 400)}`);

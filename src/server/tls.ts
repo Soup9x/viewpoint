@@ -142,7 +142,7 @@ export const newKey = () => generateKeyPairSync('ec', { namedCurve: 'P-256' }).p
 
 /** Replaces a private file in one step, so a power cut can't leave half of one. */
 export function save(file: string, text: string) {
-  writeFileSync(`${file}.new`, text, { mode: 0o600 });
+  writeFileSync(`${file}.new`, text, { mode: 0o600, flush: true });
   renameSync(`${file}.new`, file);
 }
 

@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import { X509Certificate, createHash, createPublicKey, verify, type JsonWebKey } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { request } from 'node:https';
 import type { AddressInfo } from 'node:net';
@@ -26,6 +26,8 @@ const file = (name: string) => join(dir, name);
 let dns: { id: string; name: string; value: string }[] = [];
 let days = 90;
 let orders = 0;
+/** The pretend Let's Encrypt answers every request with an error. */
+let down = false;
 let server: Server;
 let base = '';
 
@@ -56,6 +58,7 @@ beforeAll(async () => {
         return send(200, { success: true, result: {} });
       }
 
+      if (down) return send(503, 'busy');
       if (url.pathname === '/dir') return send(200, { newNonce: `${base}/nonce`, newAccount: `${base}/account`, newOrder: `${base}/order` });
       if (url.pathname === '/nonce') return send(200, '');
       const jws = JSON.parse(text) as { protected: string; payload: string; signature: string };
@@ -103,6 +106,7 @@ afterEach(() => {
   dns = [];
   days = 90;
   orders = 0;
+  down = false;
   vi.useRealTimers();
 });
 afterAll(() => {
@@ -195,6 +199,68 @@ test('a refused check says why, and a wrong token says what it needs', async () 
   expect((await settled(trusted)).problem).toMatch(/Zone Read and DNS Edit/);
   trusted.start('viewpoint.other.test', 'cloudflare', TOKEN);
   expect((await settled(trusted)).problem).toMatch(/no access to this domain/);
+});
+
+test('by hand: an outage or a restart in the middle keeps the same record', async () => {
+  const { trusted, at } = create();
+  trusted.start(NAME, 'manual');
+  const { record } = await settled(trusted);
+  dns.push({ id: 'x', ...record! });
+  down = true;
+  await trusted.check(false);
+  expect(await settled(trusted)).toMatchObject({ record, problem: expect.stringContaining("isn't answering") });
+  down = false;
+  const { trusted: restarted } = create({}, at);
+  expect(restarted.view().record).toEqual(record);
+  await restarted.check(false);
+  expect(await settled(restarted)).toMatchObject({ record: null, problem: null, validUntil: expect.any(Number) });
+});
+
+test('with Cloudflare, a restart in the middle picks up where it left off', async () => {
+  const { trusted, at } = create({ settle: 60_000 });
+  trusted.start(NAME, 'cloudflare', TOKEN);
+  const { trusted: restarted } = create({}, at);
+  expect(restarted.view()).toMatchObject({ name: NAME, validUntil: null, working: false });
+  await restarted.tick();
+  expect(restarted.view()).toMatchObject({ problem: null, validUntil: expect.any(Number) });
+});
+
+test('a failed renewal waits a few hours, tells the admin before time runs out, and recovers', async () => {
+  const { trusted } = create();
+  trusted.start(NAME, 'cloudflare', TOKEN);
+  await settled(trusted);
+  const context = trusted.contextFor(NAME);
+  down = true;
+  vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 61 * 86_400_000 });
+  await trusted.tick();
+  expect(trusted.contextFor(NAME)).toBe(context);
+  expect(trusted.view().problem).toMatch(/isn't answering/);
+  expect(trusted.warning()).toBeNull();
+  down = false;
+  await trusted.tick();
+  expect(orders).toBe(1);
+  vi.setSystemTime(Date.now() + 12 * 86_400_000);
+  expect(trusted.warning()).toMatch(/runs out in 1\d days/);
+  days = 200;
+  await trusted.tick();
+  expect(trusted.contextFor(NAME)).not.toBe(context);
+  expect([trusted.view().problem, trusted.warning()]).toEqual([null, null]);
+});
+
+test('a damaged file or a disk that is full never takes Viewpoint down', async () => {
+  const { trusted, at } = create();
+  for (const damage of ['', '{"name":"x"}', '{"account":"nonsense"}']) {
+    writeFileSync(join(dir, at, 'trusted.json'), damage);
+    const { trusted: next } = create({}, at);
+    expect(next.view()).toMatchObject({ name: null, problem: expect.stringContaining('damaged') });
+    expect(next.warning()).toContain('Setup');
+    expect(existsSync(join(dir, at, 'trusted.json'))).toBe(false);
+  }
+  trusted.start(NAME, 'cloudflare', TOKEN);
+  // From here on, nothing can be written.
+  mkdirSync(join(dir, at, 'trusted.json.new'));
+  await settled(trusted);
+  expect(trusted.view().problem).not.toBeNull();
 });
 
 test('only names a public authority could vouch for are accepted', () => {

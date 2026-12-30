@@ -86,6 +86,7 @@ export function TrustedAddressCard() {
       ) : (
         <>
           <p className="muted">Give Viewpoint a name on a domain you own, and phones open it without a warning and with nothing to install. Viewpoint stays on your own network.</p>
+          {!name && problem && <p className="error" role="alert">{problem}</p>}
           <AddressForm data={data} busy={busy} onStart={start} />
           {note}
           {editing && <button type="button" className="link" onClick={() => setEditing(false)}>Cancel</button>}
