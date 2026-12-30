@@ -4,6 +4,8 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { buildApp } from './app.ts';
+import { AudioEngine } from './audio/engine.ts';
+import { Sonos } from './audio/sonos.ts';
 import { Auth, seedRoles } from './auth.ts';
 import { openDb } from './db.ts';
 import { Simulator } from './devices.ts';
@@ -45,9 +47,12 @@ const tls = encrypted ? certificates() : undefined;
 
 const vault = args.demo ? undefined : openVault(keys);
 const engine = new Engine(db, new Simulator(), { channels: args.channels, network: args.demo ? null : lan, ...(vault && { vault }) });
+// Demo speakers are pretend. Otherwise, only speakers an admin adds are ever contacted.
+const audio = new AudioEngine(db, { simulated: args.demo, sonos: new Sonos(db, vault) });
 const { app, auth, setupCode } = await buildApp({
   db,
   engine,
+  audio,
   demo: args.demo,
   webRoot: fileURLToPath(new URL('../../dist', import.meta.url)),
   behindHttps,
@@ -67,6 +72,8 @@ const poller = setInterval(async () => {
     polling = false;
   }
 }, 4000);
+
+const audioPoller = setInterval(() => audio.poll().catch((err: unknown) => console.error(err)), 1000);
 
 const port = Number(args.port);
 const host = args.lan ? '0.0.0.0' : '127.0.0.1';
@@ -111,11 +118,13 @@ if (args.demo) {
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   process.once(signal, async () => {
     clearInterval(poller);
+    clearInterval(audioPoller);
     clearInterval(renewer);
     front?.close();
     await app.close();
     await engine.idle();
     engine.close();
+    await audio.idle();
     db.close();
     process.exit(0);
   });

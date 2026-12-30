@@ -2,7 +2,7 @@
 
 Viewpoint is a self-hosted web app for a bar or restaurant. Staff see every TV on an overhead drawing of the building and control it from a phone, tablet or computer. Launch covers **power and inputs**. Channels come later.
 
-**Status: development trial.** LG, Sony and Samsung business TVs can be connected over the local network, and others by infrared through a Global Caché sender (`src/server/drivers/`). Everything else is simulated, and nothing has been tested on real hardware.
+**Status: development trial.** LG, Sony and Samsung business TVs can be connected over the local network, and others by infrared through a Global Caché sender (`src/server/drivers/`). Speakers have their own code in `src/server/audio/`. Everything else is simulated, and nothing has been tested on real hardware.
 
 - `README.md`: running, installing and code layout
 - `docs/plan.md`: phases, open work, known gaps, and what each vendor allows

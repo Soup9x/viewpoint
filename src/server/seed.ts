@@ -94,6 +94,10 @@ export async function seedDemo(db: Db, auth: Auth) {
   for (const r of ROLE_TEMPLATES) addRole.run(r.id, r.name, r.rank, JSON.stringify(r.permissions), r.areaScoped ? 1 : 0);
   setSetting(db, 'siteName', 'Demo bar');
   seedSite(db);
+  const addZone = db.prepare('INSERT INTO audio_zones (id, name, kind, area_id, address, ref, sort) VALUES (?, ?, ?, ?, ?, ?, ?)');
+  addZone.run('sound-bar', 'Main bar speakers', 'bluos', 'main-bar', '', '', 1);
+  addZone.run('sound-dining', 'Dining room speakers', 'sonos', 'dining', '', '', 2);
+  addZone.run('sound-patio', 'Patio speakers', 'heos', 'patio', '', '', 3);
   const people = [
     { name: 'Alex Admin', username: 'admin', roleId: 'admin' },
     { name: 'Morgan Manager', username: 'manager', roleId: 'manager' },

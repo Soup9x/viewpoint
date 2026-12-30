@@ -11,6 +11,22 @@
 | 5. Shared group and extras | Input switching for a group of TVs fed by one switch or matrix, Roku by infrared, sound | Equipment models |
 | 6. Custom image on every TV | One image on all TVs at once | Research. It must replace the program, never sit on top of it |
 
+## Sound
+
+Speakers have their own page, engine and drivers in `src/server/audio`. Bluesound (BluOS), Denon and Marantz (HEOS), and Sonos can be added. All three report back, so nothing is a guess.
+
+Known gaps:
+
+- Tested only against pretend speakers that follow the published documents, never a real one.
+- The search for speakers uses the makers' published methods (LSDP for BluOS, UPnP search for HEOS).
+- The BluOS document doesn't name the field that carries a multi-zone player's port. Viewpoint reads `port`. If a player's further zones are missing or repeated, enter their address and port by hand.
+- All HEOS zones added through one speaker are controlled through that speaker. If it's off, they all say "No answer".
+- Volume, mute, play and pause only. No choosing music, grouping, undo or presets.
+- BluOS documents mute both ways round. Viewpoint sends `mute=1` to mute, as the examples do, and shows what the player reports. Check it first on a real player.
+- Sonos's terms say commercial use may need an extra license. Ask Sonos before a business relies on it.
+
+UniFi Play can't be controlled directly. Ubiquiti publishes no interface for it, and community tools sign in with a private certificate taken from Ubiquiti's own app. Shipping that would break when Ubiquiti replaces it, which has already happened, and would mean using a key that isn't ours. A workaround to try: plug a BluOS or HEOS player into the UniFi Play line input, leave the UniFi volume fixed, and control the player from Viewpoint.
+
 ## Known gaps
 
 - The LG, Sony and Samsung business drivers have only met the pretend TVs in `tests/tvs.ts`. Check on real ones: pairing, waking from off, how long each step takes, and what each reports while off.
@@ -64,3 +80,7 @@ Read on 2026-12-30. This is research, not legal advice. Check the source again b
 | Samsung business displays | Samsung's display protocol, [MDC](https://pypi.org/project/python-samsung-mdc/), works over the network and reports power and input. | Local network, built. |
 | Samsung home TVs | Samsung's [IP commands](https://image-us.samsung.com/SamsungUS/samsungbusiness/resources/pdfs/ip-command-list/IP-Command-List_2023.pdf) need a token given only to authorized partners. Without it, [no local command picks an input](https://www.openhab.org/addons/bindings/samsungtv). | Infrared, built. SmartThings (cloud) would add feedback, undecided. |
 | Hisense TVs | Depends on the TV's software: VIDAA, Google TV, Fire TV or Roku. The [VIDAA route](https://community.home-assistant.io/t/hisense-tv-mqtt-ip-control/991347) people use is unofficial. | Infrared, built, using [Hisense's published codes](https://assets.hisense-usa.com/assets/ProductDownloads/18/5342defe83/Hisense-RS-232-and-IR-Protocol-English_2.pdf). |
+| Bluesound (BluOS) | A published [local control document](https://bluesoundprofessional.com/wp-content/uploads/2025/06/BluOS-Custom-Integration-API_v1.7.pdf) "for professional use". Check at most every 30 seconds. | Local network. |
+| Denon, Marantz (HEOS) | A published [local control document](https://cdn.hackaday.io/files/1869467998297664/HEOS_CLI_ProtocolSpecification.pdf) "for professional use", without support. | Local network. |
+| Sonos | Its [developer terms](https://docs.sonos.com/docs/terms-of-service) forbid the local UPnP method most hobby tools use. Its own local API is [not widely available](https://docs.sonos.com/docs/connected-home-architecture) and needs a separate license. The cloud Control API is open to developers. | Cloud API only, until Sonos grants local access. |
+| UniFi Play | No [official API](https://help.ui.com/hc/en-us/articles/30076656117655-Getting-Started-with-the-Official-UniFi-API) lists it. | Not controlled. See [Sound](#sound). |

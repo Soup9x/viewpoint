@@ -6,12 +6,13 @@ See your whole bar from above, tap a TV, and turn it on or off or switch its inp
 ![Overhead view of a bar with three TVs selected and power and input buttons beside it](docs/images/overhead.png)
 
 > [!NOTE]
-> **This is a development trial.** Every TV is simulated until you [connect a real one](#connect-your-real-tvs). Control of real TVs is new and has only been tested against software that imitates them, so try one TV before relying on it.
+> **This is a development trial.** Every TV is simulated until you [connect a real one](#connect-your-real-tvs). Control of real TVs is new and has only been tested against software that imitates them. Speakers you add on the **Sound** page are real too, and just as untested. Try one of each before relying on them.
 
 ## What it does
 
 - **Shows your bar from above.** Draw the rooms, bar counter, tables and doors, then put each TV where it really hangs.
 - **Controls one TV or all of them.** Tap a few TVs, a room name or **Select all**, then pick power or an input. **Undo** takes back your last change.
+- **Turns the sound up and down.** Set the volume, mute, or pause the music for each set of speakers.
 - **Saves your favorites.** Presets set many TVs in one tap, such as opening or closing.
 - **Gives everyone the right access.** You decide what each role can do, and the activity log shows who changed what.
 - **Keeps sign-ins safe.** Every connection is encrypted, and two-step sign-in is there for anyone who wants it. An admin can require it.
@@ -155,7 +156,41 @@ The LG, Sony, Samsung and infrared code has only been tested against pretend TVs
 
 If something fails, write down the brand, model, step and the exact message, and send them to whoever looks after Viewpoint for you. Keep them off GitHub, because this repository is public. Logs can hold names and network addresses, so the same goes for those.
 
-### Good to know about the installer
+## Add your speakers
+
+Open **Sound** and choose **Add speakers**. Viewpoint looks for Bluesound and HEOS speakers on your network. Tap one, check its name and room, and save. If yours isn't listed, choose **Enter an address**.
+
+| System | How it connects | What you need |
+| --- | --- | --- |
+| Bluesound and other BluOS players | Your own network | Nothing. It's found automatically. |
+| Denon and Marantz with HEOS | Your own network | Nothing. They're found automatically. |
+| Sonos | Sonos's cloud, so it needs the internet | A free developer key and an https redirect address, entered once |
+| UniFi Play | Not available | Ubiquiti has no official way for other apps to control it. See [why, and a workaround](docs/plan.md#sound). |
+
+- Viewpoint searches only when an admin opens **Add speakers**, and otherwise contacts only the speakers you added. The demo's speakers are pretend.
+- The search reaches the network Viewpoint is on. Speakers on another network need their address typed in.
+- Reserve each speaker's address in your router so it doesn't change.
+- Changes made in the maker's own app show up within 15 to 30 seconds, or about a minute for Sonos.
+- If a speaker drops off, its card says **No answer** with what it last reported, and recovers by itself when the speaker is back.
+- Play picks up whatever was on last. Choose the music in the maker's app.
+- **Undo** and presets cover TVs only, not sound.
+- Roles need **Change volume and music**. Roles you made before this was added don't have it, so turn it on under **People**.
+
+### Try your first real speaker
+
+Nobody has tried Viewpoint on a real speaker yet. Do this once for each brand, when the room is empty and the volume is low.
+
+1. Play some music from the maker's own app.
+2. Open **Sound**, choose **Add speakers**, and add the speaker. Note whether it was found or you had to type its address.
+3. Check that the card shows the same volume as the maker's app.
+4. Move the volume a little, then press **Mute**, **Unmute**, **Pause** and **Play**. Listen each time. On Bluesound, check **Mute** first, because the maker's instructions contradict themselves about it.
+5. Change the volume in the maker's app. The card should follow within 30 seconds, or about a minute for Sonos.
+6. If the speaker is grouped with others, check which ones change. Volume and mute should change only the one you picked. Pause and play affect its whole group.
+7. Unplug the speaker, then change its volume in Viewpoint. The card should say **No answer**. Plug it back in, and the card should recover by itself.
+
+If a step went wrong, describe it in [the plan](docs/plan.md#sound) by brand only. Keep your models, software versions, addresses and serial numbers off GitHub, because this repository is public.
+
+## Good to know about the installer
 
 - It uses port 8080, or the next free one up to 8099. Choose your own with `--port 9000`. With `--port 443` the address needs no number at the end.
 - It shares the server's own network, so it can wake sleeping TVs. If the server's firewall is on, allow the port, such as `sudo ufw allow 8080/tcp`.
@@ -203,7 +238,7 @@ Working on the code, or pointing a coding agent at it? Read [CLAUDE.md](CLAUDE.m
 | `VIEWPOINT_HOSTS` | Extra addresses or names for the certificate, separated by commas |
 | `VIEWPOINT_HTTPS=1` | Turns off Viewpoint's own encryption, for use behind a reverse proxy that already provides HTTPS. Make sure nothing else can reach the port. |
 
-Certificates and the key that protects two-step secrets and TV keys are in `data/keys`. Back it up together with the database, and keep both private.
+Certificates and the key that protects two-step secrets, TV keys and the Sonos sign-in are in `data/keys`. Back it up together with the database, and keep both private.
 
 ### How it fits together
 
@@ -211,6 +246,7 @@ Certificates and the key that protects two-step secrets and TV keys are in `data
 - `src/server/engine.ts`: checks every command, sends it, tracks what each device reports, and handles undo and presets
 - `src/server/devices.ts`: the small interface each device driver implements, and the simulator
 - `src/server/drivers/`: real TVs. `lan.ts` does the waking, waiting and checking for every brand, and each brand has one file for its protocol. `find.ts` looks for TVs on the network. `infrared.ts` holds the infrared codes and the Global Caché sender
+- `src/server/audio`: speakers. `engine.ts` checks and queues commands, with one driver file per maker
 - `src/server/auth.ts`: passwords, PINs, sessions, roles
 - `src/server/two-step.ts`: authenticator codes, recovery codes and who must use them
 - `src/server/tls.ts`: the certificates, and sending plain connections to HTTPS

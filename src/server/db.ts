@@ -80,6 +80,12 @@ const MIGRATIONS = [
     code_hash TEXT NOT NULL, PRIMARY KEY (user_id, code_hash)
   ) STRICT;
   `,
+  `
+  CREATE TABLE audio_zones (
+    id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL, area_id TEXT,
+    address TEXT NOT NULL, ref TEXT NOT NULL, sort INTEGER NOT NULL
+  ) STRICT;
+  `,
   // Real TVs on the network. A TV without a row here is simulated.
   `
   CREATE TABLE tv_links (
