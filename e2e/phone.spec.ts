@@ -13,6 +13,28 @@ test('the phone list says what is only a guess, on the list and the map', async 
   await expect(page.getByText("can't report back")).toBeVisible();
 });
 
+test('a TV that does not answer says so in full on the map', async ({ page }) => {
+  await signIn(page, 'admin');
+  const practice = (name: string) => page.evaluate(async (action) => {
+    const state = await (await fetch('/api/state')).json();
+    const id = state.screens.find((s: { name: string }) => s.name === 'Bar 2').tvs[0].id;
+    const res = await fetch(`/api/simulate/${id}`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-viewpoint': '1' }, body: JSON.stringify({ action }) });
+    if (!res.ok) throw new Error(String(res.status));
+  }, name);
+  await practice('offline');
+  try {
+    await page.getByRole('button', { name: 'Map' }).click();
+    await tile(page, 'Bar 2').click();
+    await page.getByRole('button', { name: /^EverPass/ }).click();
+    await expect(page.locator('.dock .note.bad')).toContainText('Check that it has power');
+    const foot = tile(page, 'Bar 2').locator('.tile-foot');
+    await expect(foot).toHaveText('No answer');
+    expect(await foot.evaluate((e) => e.scrollWidth <= e.clientWidth && e.scrollHeight <= e.clientHeight)).toBe(true);
+  } finally {
+    await practice('online');
+  }
+});
+
 test('the remote never covers the TV you tapped', async ({ page }) => {
   await signIn(page, 'shift');
   for (const name of ['Big Four', 'Patio 1']) {

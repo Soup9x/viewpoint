@@ -103,7 +103,7 @@ function Overview({ action }: { action?: ReactNode }) {
         {action}
       </div>
       {action === undefined && <p className="muted">Tap one or more TVs, or a room name, to turn them on or off or switch their input.</p>}
-      {trouble.length > 0 && <p className="note bad"><Icon name="alert" />Not answering: {trouble.map((s) => s.name).join(', ')}</p>}
+      {trouble.length > 0 && <p className="note bad"><Icon name="alert" />Check: {trouble.map((s) => s.name).join(', ')}</p>}
     </div>
   );
 }
@@ -129,7 +129,7 @@ function Panel({ chosen, onClear }: { chosen: ScreenView[]; onClear: () => void 
       </div>
       {!one && <p className="muted names">{chosen.map((s) => s.name).join(', ')}</p>}
       {one && (one.error || one.tvs.some((t) => !t.online)) && (
-        <p className="note bad"><Icon name="alert" />{one.error ?? 'This TV is not answering'}. Check that it has power and a network connection, or use its own remote.</p>
+        <p className="note bad"><Icon name="alert" />{one.error ?? 'This TV is not answering'}. {!one.error || one.error.startsWith('No answer') ? 'Check that it has power and a network connection, or use its own remote.' : 'Try again, or use its own remote.'}</p>
       )}
       {!powerable.length && !switchable.length ? (
         <p className="muted">You can look, but your role can't change {one ? 'this TV' : 'these TVs'}.</p>

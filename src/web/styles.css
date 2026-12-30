@@ -363,6 +363,7 @@ span.fixture { pointer-events: none; }
   .plan.small:not(.editing) .tile-detail { display: none; }
   .plan.small .guess { padding: 0; border: 0; white-space: nowrap; letter-spacing: -0.02em; }
   .plan.small:not(.editing) .fixture-door { border: 0; }
+  .plan.small .tile.alert .tile-foot { white-space: normal; line-height: 1.05; }
   .menu-links button { justify-content: flex-start; min-height: 48px; border-color: transparent; }
 }
 /* A phone on its side: short, so the remote sits in one row. */
