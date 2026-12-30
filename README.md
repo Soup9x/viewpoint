@@ -98,7 +98,7 @@ Put the Viewpoint server on the same network as the TVs. It talks to them direct
 
 1. Give the TV a fixed address in your router, so it doesn't change later.
 2. Get the TV ready, using the table below.
-3. In Viewpoint, open **Setup**, tap the TV and choose **Connect a real TV**. Pick the kind and enter its address.
+3. In Viewpoint, open **Setup**, tap the TV and choose **Connect a real TV**. Viewpoint looks for TVs on your network. Pick yours, or enter its kind and address.
 4. Check that each input's HDMI number matches the real cables, then try power and inputs.
 
 | TV | Get it ready | When you connect |
@@ -114,6 +114,7 @@ What to expect:
 - Many TVs leave the network when they're off. Viewpoint then shows **Off** with **Last sent**, because it can't check.
 - TVs you haven't connected stay simulated and are marked **Practice**.
 - If a TV won't turn on, check its network setting above. It also has to be on the same network as the server, because the wake-up signal doesn't cross into another one.
+- Searching only finds TVs that are on and announce themselves. Some Samsung business displays may not, so enter their address. A firewall on the server can also block the answers.
 - The DIRECTV, EverPass and Roku boxes are never contacted. Viewpoint only switches the TV to their input.
 
 ### TVs that need infrared
@@ -126,6 +127,21 @@ For these you need a Global Caché infrared sender on the same network, such as 
 4. Try on, off and each input while you watch the TV.
 
 Infrared only goes one way. Viewpoint shows the last thing it sent, marked **Last sent**, and can't notice if someone uses the TV's own remote. After turning a TV on, it waits 12 seconds before switching the input, because TVs ignore their remote while they start. HDMI 4 isn't available on Roku TVs.
+
+### Try the first TV of each brand
+
+The LG, Sony, Samsung and infrared code has only been tested against pretend TVs. Before connecting them all, take one TV of each brand and go through this list while the bar is closed. Stand where you can see the TV.
+
+1. **Find:** with the TV on, does it appear in the list under **Connect a real TV**? Note its model either way.
+2. **Connect:** does it connect? On an LG, does the question appear on the screen?
+3. **Off and on:** turn it off, wait a minute, then turn it on. How many seconds does each take?
+4. **Overnight:** leave it off for a few hours, then turn it on. Some TVs sleep more deeply after a while.
+5. **Inputs:** try every input. Does the TV show the one Viewpoint says?
+6. **TV's own remote:** change the input and power with it. Does Viewpoint show the change within about 10 seconds? Infrared TVs won't.
+7. **Undo:** switch the input, then press **Undo**.
+8. **Unplugged:** pull the TV's power for a minute. Does Viewpoint say there's a problem, and recover afterwards? If it was off, **Last sent** is right.
+
+If something fails, write down the brand, model, step and the exact message. `docker logs viewpoint` may show more.
 
 ### Good to know about the installer
 
@@ -182,7 +198,7 @@ Certificates and the key that protects two-step secrets are in `data/keys`. Back
 - `src/shared`: types and permissions used by both sides
 - `src/server/engine.ts`: checks every command, sends it, tracks what each device reports, and handles undo and presets
 - `src/server/devices.ts`: the small interface each device driver implements, and the simulator
-- `src/server/drivers/`: real TVs. `lan.ts` does the waking, waiting and checking for every brand, and each brand has one file for its protocol. `infrared.ts` holds the infrared codes and the Global Caché sender
+- `src/server/drivers/`: real TVs. `lan.ts` does the waking, waiting and checking for every brand, and each brand has one file for its protocol. `find.ts` looks for TVs on the network. `infrared.ts` holds the infrared codes and the Global Caché sender
 - `src/server/auth.ts`: passwords, PINs, sessions, roles
 - `src/server/two-step.ts`: authenticator codes, recovery codes and who must use them
 - `src/server/tls.ts`: the certificates, and sending plain connections to HTTPS

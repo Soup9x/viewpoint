@@ -16,7 +16,7 @@
 - The LG, Sony and Samsung business drivers have only met the pretend TVs in `tests/tvs.ts`. Check on real ones: pairing, waking from off, how long each step takes, and what each reports while off.
 - Infrared has only met a pretend Global Caché sender. The Hisense codes come from Hisense's own document. The Samsung, Roku and LG ones come from public lists and may not fit every model. Check each on a real TV.
 - Infrared codes are built in per brand. There's no way yet to learn one from a remote, and no Roku TV code for HDMI 4.
-- TVs are added by typing an address. Nothing searches the network for them.
+- The search for TVs has only met pretend ones. It asks for LG, Sony and Samsung TVs by name and never tries addresses one by one, because that would contact the boxes. We don't know which Samsung business displays answer. Infrared senders aren't searched for.
 - An encrypted TV connection isn't checked against a known certificate, because TVs sign their own. Someone already on the TV network could pose as a TV and collect its key.
 - TV keys and PINs are stored unencrypted in the database, so protect it and its backups.
 - Each device warns about the certificate until someone installs it there. A real domain name would avoid that.
@@ -36,7 +36,7 @@ Viewpoint is never opened to the internet directly. A Cloudflare tunnel is an op
 ## Good review targets
 
 - Sign-in, PIN lockout, sessions and role checks: `src/server/auth.ts`, `src/server/app.ts`
-- Real TVs: `src/server/drivers/`
+- Real TVs, and finding them: `src/server/drivers/`, `src/server/discover.ts`
 - Two-step sign-in: `src/server/two-step.ts`
 - Certificates, written out byte by byte: `src/server/tls.ts`
 - Undo, presets, queueing and polling when two people act at once: `src/server/engine.ts`

@@ -5,12 +5,14 @@ import { checkGateway, InfraredTv } from '../src/server/drivers/infrared.ts';
 import { LanTv } from '../src/server/drivers/lan.ts';
 import { Sony } from '../src/server/drivers/sony.ts';
 import { Engine } from '../src/server/engine.ts';
+import type { NearbyTv } from '../src/shared/types.ts';
 import { start } from './helpers.ts';
 import { fakeSender, fakeSony } from './tvs.ts';
 
 /** Connecting a real TV in Setup and using it like any other. The TV speaks Sony's protocol on this computer. */
 const HOST = '192.168.1.50';
 const KEY = 'made-up-key';
+const NEARBY: NearbyTv = { host: HOST, name: 'Patio', model: 'FW-55TEST', brand: 'sony', controllable: true };
 let tv: Awaited<ReturnType<typeof fakeSony>>;
 let t: Awaited<ReturnType<typeof start>>;
 let sender: Awaited<ReturnType<typeof fakeSender>>;
@@ -29,6 +31,7 @@ beforeEach(async () => {
     },
     pair: (_protocol, _host, code) => sony(code).pair(),
     checkGateway: (_host) => checkGateway('127.0.0.1', sender.port),
+    find: async (skip) => [NEARBY].filter((n) => !skip.has(n.host)),
   };
   t = await start(0, false, true, network);
 });
@@ -71,6 +74,16 @@ test('only people who set up devices can connect one, and only on the local netw
   expect((await admin.call('POST', '/api/tvs/nope/link', link)).status).toBe(404);
   await admin.call('POST', '/api/tvs/bar-1-tv/link', link);
   expect((await admin.call('POST', '/api/tvs/bar-2-tv/link', link)).body.code).toBe('taken');
+});
+
+test('searching lists TVs that are not connected yet, for people who set up devices', async () => {
+  expect((await (await t.as('manager')).call('POST', '/api/tv-links/search')).status).toBe(403);
+  const admin = await t.as('admin');
+  expect((await admin.call('POST', '/api/tv-links/search')).body).toEqual([NEARBY]);
+  await admin.call('POST', '/api/tvs/bar-1-tv/link', link);
+  expect((await admin.call('POST', '/api/tv-links/search')).body).toEqual([]);
+  const demo = await start(0, false);
+  expect((await (await demo.as('admin')).call('POST', '/api/tv-links/search')).body.code).toBe('demo');
 });
 
 test("a TV's key and address stay out of what staff receive", async () => {

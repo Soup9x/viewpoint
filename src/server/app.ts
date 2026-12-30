@@ -17,6 +17,7 @@ import {
   PLAN,
   type IrCodes,
   type LinkProtocol,
+  type NearbyTv,
   type LogRow,
   type Permission,
   type SessionInfo,
@@ -938,6 +939,14 @@ export async function buildApp(options: AppOptions) {
     if (!tv) throw new UserError(404, 'not_found', 'That TV no longer exists.');
     return tv;
   };
+
+  /** Looks for real TVs, so nobody has to type an address. Takes a few seconds. */
+  app.post('/api/tv-links/search', async (req): Promise<NearbyTv[]> => {
+    ready(req, 'layout.edit');
+    const network = needNetwork();
+    const linked = db.prepare('SELECT host FROM tv_links').all() as { host: string }[];
+    return network.find(new Set(linked.map((l) => l.host)));
+  });
 
   /** Can take two minutes with an LG TV, while it waits for someone to allow it on the screen. */
   app.post<{ Params: { id: string } }>('/api/tvs/:id/link', async (req) => {

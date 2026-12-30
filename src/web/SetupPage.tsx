@@ -14,6 +14,7 @@ import {
   type FixtureKind,
   type IrCodes,
   type LinkProtocol,
+  type NearbyTv,
   type ScreenInput,
   type ScreenView,
   type TabletRow,
@@ -372,6 +373,17 @@ function ConnectOne({ tvId, name, link, onChange }: { tvId: string; name: string
   const [tvOn, setTvOn] = useState(false);
   const { busy, note, run } = useAction();
   const prepare = PREPARE[protocol];
+  const pick = (tv: NearbyTv) => {
+    setCode('');
+    if (tv.controllable) {
+      setProtocol(tv.brand);
+      setHost(tv.host);
+    } else {
+      setProtocol('ir');
+      setCodes('samsung');
+      setHost('');
+    }
+  };
   const connect = () => run(() => (protocol === 'ir'
     ? api('POST', `/api/tvs/${tvId}/infrared`, { codes, host, output, on: tvOn })
     : api('POST', `/api/tvs/${tvId}/link`, { protocol, host, code })
@@ -388,6 +400,7 @@ function ConnectOne({ tvId, name, link, onChange }: { tvId: string; name: string
       {link && !link.canWake && <p className="muted">Viewpoint couldn’t find this TV’s hardware address, so it may not be able to turn it on.</p>}
       {open && (
         <div style={{ display: 'grid', gap: 10 }}>
+          <Nearby host={host} disabled={busy} onPick={pick} />
           <Field label="Kind of TV">
             <select value={protocol} disabled={busy} onChange={(e) => { setProtocol(e.target.value as LinkProtocol | 'ir'); setCode(''); }}>
               {(Object.keys(LINK_PROTOCOLS) as LinkProtocol[]).map((p) => <option key={p} value={p}>{LINK_PROTOCOLS[p]}</option>)}
@@ -415,6 +428,33 @@ function ConnectOne({ tvId, name, link, onChange }: { tvId: string; name: string
           </div>
         </div>
       )}
+      {note}
+    </div>
+  );
+}
+
+/** Real TVs that answered on the network, to pick from instead of typing an address. */
+function Nearby({ host, disabled, onPick }: { host: string; disabled: boolean; onPick: (tv: NearbyTv) => void }) {
+  const [found, setFound] = useState<NearbyTv[] | null>(null);
+  const { busy, note, run } = useAction();
+  const search = () => run(async () => setFound(await api<NearbyTv[]>('POST', '/api/tv-links/search')));
+  useEffect(() => { void search(); }, []);
+  return (
+    <div style={{ display: 'grid', gap: 10 }}>
+      {busy && <p role="status">Looking for TVs on your network.</p>}
+      {!busy && found && (
+        <p className="muted">
+          {found.length
+            ? 'Pick the TV, or fill in the details below. TVs you already connected aren’t listed.'
+            : 'No new TVs answered. Check that the TV is on and on the same network as the Viewpoint server, or enter its address below. Not every model answers, and a firewall on the server can block the answers.'}
+        </p>
+      )}
+      {!busy && !!found?.length && <div className="templates">{found.map((tv) => (
+        <button key={tv.host} type="button" disabled={disabled} aria-pressed={tv.controllable && tv.host === host} onClick={() => onPick(tv)}>
+          {tv.name}{tv.model && tv.model !== tv.name ? `, ${tv.model}` : ''} ({tv.controllable ? `${LINK_PROTOCOLS[tv.brand]} at ${tv.host}` : `Samsung home TV at ${tv.host}, needs infrared`})
+        </button>
+      ))}</div>}
+      {!busy && <div className="row"><button type="button" disabled={disabled} onClick={() => void search()}>Look again</button></div>}
       {note}
     </div>
   );

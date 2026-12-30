@@ -1,5 +1,6 @@
-import type { LinkProtocol } from '../../shared/types.ts';
+import type { LinkProtocol, NearbyTv } from '../../shared/types.ts';
 import type { TvDriver } from '../devices.ts';
+import { findTvs } from './find.ts';
 import { checkGateway, InfraredTv, type IrLink } from './infrared.ts';
 import { LanTv, macFromNeighbors, type Paired, type Protocol } from './lan.ts';
 import { LgWebos } from './lg.ts';
@@ -29,6 +30,8 @@ export interface TvNetwork {
   /** `code` is the Pre-Shared Key or PIN, for the brands that have one. */
   pair(protocol: LinkProtocol, host: string, code: string): Promise<Paired>;
   checkGateway(host: string): Promise<void>;
+  /** `skip`: addresses already connected, which are left alone. */
+  find(skip: ReadonlySet<string>): Promise<NearbyTv[]>;
 }
 
 export const lan: TvNetwork = {
@@ -38,6 +41,7 @@ export const lan: TvNetwork = {
     return new LanTv(host, PROTOCOLS[protocol](host, secret), { macs, asleep: off });
   },
   checkGateway: (host) => checkGateway(host),
+  find: (skip) => findTvs(skip),
   async pair(protocol, host, code) {
     const tv = PROTOCOLS[protocol](host, protocol === 'samsung' ? `0:${code}` : code);
     try {

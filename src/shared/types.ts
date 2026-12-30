@@ -37,6 +37,17 @@ export const LINK_PROTOCOLS = {
 } as const;
 export type LinkProtocol = keyof typeof LINK_PROTOCOLS;
 
+/** A real TV that answered a search of the network. */
+export interface NearbyTv {
+  host: string;
+  /** What the TV calls itself. Empty `model` means it didn't say. */
+  name: string;
+  model: string;
+  brand: LinkProtocol;
+  /** False for Samsung's home TVs, which need infrared. */
+  controllable: boolean;
+}
+
 /** TVs with known infrared codes, for the ones the network can't control. */
 export const IR_CODES = {
   samsung: 'Samsung',
