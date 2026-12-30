@@ -26,7 +26,7 @@ export function Setup({ onDone }: { onDone: () => void }) {
   return (
     <Card title="Set up Viewpoint">
       <form onSubmit={(e) => { const v = values(e); void run(() => api('POST', '/api/setup', v).then(onDone)); }}>
-        <Field label="Setup code" hint="Printed where the server was started.">
+        <Field label="Setup code" hint="Shown at the end of the install, or where the server was started.">
           <input name="code" autoComplete="off" required />
         </Field>
         <Field label="Name of the business"><input name="siteName" required /></Field>

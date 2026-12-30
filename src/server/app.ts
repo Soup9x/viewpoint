@@ -199,7 +199,7 @@ export async function buildApp(options: AppOptions) {
     const given = Buffer.from(hashToken(body.code.trim()));
     if (!timingSafeEqual(given, Buffer.from(hashToken(setupCode)))) {
       await new Promise((r) => setTimeout(r, 1000));
-      throw new UserError(403, 'bad_code', "That setup code isn't right. It's printed where the server started.");
+      throw new UserError(403, 'bad_code', "That setup code isn't right. It's shown at the end of the install, or where the server was started.");
     }
     setSetting(db, 'siteName', body.siteName);
     const userId = await auth.createUser({ ...body, roleId: 'admin' });

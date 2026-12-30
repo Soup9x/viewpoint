@@ -52,11 +52,16 @@ const poller = setInterval(async () => {
 const port = Number(args.port);
 await app.listen({ port, host: args.lan ? '0.0.0.0' : '127.0.0.1' });
 
-console.log(`\nViewpoint is running with simulated TVs.\n\n  This computer:  http://localhost:${port}`);
-if (args.lan) {
-  for (const list of Object.values(networkInterfaces())) {
-    for (const net of list ?? []) {
-      if (net.family === 'IPv4' && !net.internal) console.log(`  Same network:   http://${net.address}:${port}`);
+if (process.env.VIEWPOINT_CONTAINER === '1') {
+  // Addresses in here belong to the container, so the installer prints the real one.
+  console.log('\nViewpoint is running with simulated TVs.');
+} else {
+  console.log(`\nViewpoint is running with simulated TVs.\n\n  This computer:  http://localhost:${port}`);
+  if (args.lan) {
+    for (const list of Object.values(networkInterfaces())) {
+      for (const net of list ?? []) {
+        if (net.family === 'IPv4' && !net.internal) console.log(`  Same network:   http://${net.address}:${port}`);
+      }
     }
   }
 }

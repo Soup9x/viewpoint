@@ -21,3 +21,8 @@ jobs:
       - run: npm run build
       - run: npx playwright install --with-deps chromium
       - run: npm run e2e
+      - name: Install with the one-file installer
+        run: |
+          npm run package
+          bash viewpoint-install.sh --port 8090
+          curl -fsS http://localhost:8090/api/session

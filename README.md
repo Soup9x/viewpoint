@@ -25,6 +25,24 @@ To use it from a phone or tablet on the same Wi-Fi, run `npm run demo -- --lan` 
 4. As `admin`, open **Setup**, tap a TV, and use **Practice** to unplug it. Then try to change it.
 5. In **Setup**, approve your tablet, then sign out to see the name and PIN screen.
 
+## Install it on a server
+
+For an Ubuntu server with Docker. Make the installer with `npm run package`, copy the one file over, and run it:
+
+```
+scp viewpoint-install.sh you@your-server:
+ssh -t you@your-server bash viewpoint-install.sh
+```
+
+It prints the address and a setup code for creating the first admin account. The app is packed inside the file, so the server needs no GitHub sign-in and no npm, only Docker Hub the first time.
+
+- It uses port 8080, or the next free one up to 8099. Choose your own with `--port 9000`.
+- To update, run a newer installer. Data is backed up first, and if the new version doesn't start, the old one comes back.
+- `--uninstall` removes the app and keeps its data, which lives in the Docker volume `viewpoint-data`.
+- `docker logs viewpoint` shows what it's doing, including the setup code until setup is finished.
+
+Sign-ins travel unencrypted until HTTPS is added in phase 2. Don't open the port to the internet.
+
 ## Run it with saved data
 
 `npm run build`, then `npm start`. Data is kept in `data/viewpoint.db`. The first visit asks for the setup code printed in the terminal, then creates the admin account.
