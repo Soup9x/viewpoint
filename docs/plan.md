@@ -18,6 +18,9 @@
 - If the server's address changes, the installer has to run again to put the new one in the certificate.
 - The Cloudflare tunnel rules are tested with made-up requests, not with a real tunnel. The installer doesn't set one up.
 - Two-step sign-in uses authenticator apps. Passkeys resist fake sign-in pages better, but they need a real domain name.
+- The floor plan shows one floor. A building with several has to fit them side by side on one plan.
+- A floor plan picture has to be an image. PDFs need a screenshot first. A photo taken at an angle can be cropped and turned, but not straightened.
+- Removing a room also removes it from people limited to that room, so they need a new room under People.
 - No scheduled backup. The installer makes a copy only before an update.
 - The shared group's input is simulated as if its TVs switch it. In reality a switch or matrix in front of them probably does.
 - Channel listings and games are made up.

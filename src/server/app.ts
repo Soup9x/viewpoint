@@ -15,6 +15,7 @@ import {
   PLAN,
   type LogRow,
   type Permission,
+  type PlanPicture,
   type SessionInfo,
   type TabletRow,
   type UserRow,
@@ -67,6 +68,9 @@ const username = z
 const codeSchema = z.string().max(40);
 const permission = z.enum(ALL_PERMISSIONS as [Permission, ...Permission[]]);
 const coord = z.number().min(0).max(PLAN.w);
+
+/** Longest floor plan picture, as base64 text. The web app shrinks pictures well below this. */
+const MAX_PICTURE = 4 * 1024 * 1024;
 
 const changeSchema = z.object({
   screenId: id,
@@ -765,11 +769,33 @@ export async function buildApp(options: AppOptions) {
     }
   };
 
+  /**
+   * The picture of the floor plan. Its details are kept apart from the picture itself, so that
+   * sending everyone a fresh view of the TVs never has to read it.
+   */
+  const savePicture = (picture: { shown: boolean; data?: string | undefined } | null) => {
+    if (!picture) {
+      db.exec("DELETE FROM settings WHERE key IN ('planPicture', 'planPictureData')");
+      return;
+    }
+    const old = JSON.parse(getSetting(db, 'planPicture') ?? 'null') as PlanPicture | null;
+    if (!picture.data && !old) throw new UserError(409, 'stale', 'Someone else removed the floor plan picture. Add it again.');
+    if (picture.data) setSetting(db, 'planPictureData', picture.data);
+    setSetting(db, 'planPicture', JSON.stringify({ id: picture.data ? newId('pic') : old!.id, shown: picture.shown }));
+  };
+
+  app.get<{ Params: { id: string } }>('/api/plan-picture/:id', async (req, reply) => {
+    const data = engine.pictureFor(ready(req))?.id === req.params.id ? getSetting(db, 'planPictureData') : null;
+    if (!data) throw new UserError(404, 'not_found', 'That picture is no longer there.');
+    return reply.header('Content-Type', 'image/jpeg').send(Buffer.from(data, 'base64'));
+  });
+
   /** Throws away the practice bar so the real one can be drawn. People and roles stay. */
   app.post('/api/layout/clear', async (req) => {
     const actor = ready(req, 'layout.edit');
     tx(db, () => {
       db.exec('DELETE FROM presets; DELETE FROM fixtures; DELETE FROM screens; DELETE FROM areas;');
+      savePicture(null);
       db.prepare('INSERT INTO areas VALUES (?, ?, 0, 0, ?, ?)').run(newId('a'), 'Main bar', PLAN.w, PLAN.h);
     });
     writeLog(db, actor, 'Cleared the floor plan and all TVs');
@@ -777,7 +803,7 @@ export async function buildApp(options: AppOptions) {
     return { ok: true };
   });
 
-  app.put('/api/layout', async (req) => {
+  app.put('/api/layout', { bodyLimit: MAX_PICTURE + 256 * 1024 }, async (req) => {
     const actor = ready(req, 'layout.edit');
     const body = parse(
       z.object({
@@ -797,6 +823,18 @@ export async function buildApp(options: AppOptions) {
             }),
           )
           .max(300)
+          .optional(),
+        /** Left out: the picture stays as it is. Null removes it. Without `data`, only `shown` changes. */
+        picture: z
+          .object({
+            shown: z.boolean(),
+            data: z
+              .base64('That picture could not be read.')
+              .max(MAX_PICTURE, 'That picture is too big.')
+              .startsWith('/9j/', 'The picture has to be a JPEG.')
+              .optional(),
+          })
+          .nullable()
           .optional(),
       }),
       req.body,
@@ -818,6 +856,7 @@ export async function buildApp(options: AppOptions) {
         const draw = db.prepare('INSERT INTO fixtures VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
         body.fixtures.forEach((f, i) => draw.run(f.id, f.kind, f.label, f.x, f.y, f.w, f.h, i));
       }
+      if (body.picture !== undefined) savePicture(body.picture);
       for (const row of db.prepare('SELECT id, name FROM areas').all() as { id: string; name: string }[]) {
         if (areaIds.has(row.id)) continue;
         if (db.prepare('SELECT 1 FROM screens WHERE area_id = ?').get(row.id)) {
