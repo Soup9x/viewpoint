@@ -14,14 +14,14 @@ export async function start(delay = 0, channels = true, demo = true) {
   const { app, setupCode } = await buildApp({ db, engine, demo });
 
   /** A browser: keeps its cookies between requests. */
-  const browser = () => {
+  const browser = (extra: Record<string, string> = {}) => {
     const cookies: Record<string, string> = {};
     const call = async (method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', url: string, payload?: object) => {
       const res = await app.inject({
         method,
         url,
         cookies,
-        headers: { 'x-viewpoint': '1' },
+        headers: { 'x-viewpoint': '1', ...extra },
         ...(method === 'GET' ? {} : { payload: payload ?? {} }),
       });
       for (const c of res.cookies) {

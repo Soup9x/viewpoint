@@ -14,6 +14,7 @@ See your whole bar from above, tap a TV, and turn it on or off or switch its inp
 - **Controls one TV or all of them.** Tap a few TVs, a room name or **Select all**, then pick power or an input. **Undo** takes back your last change.
 - **Saves your favorites.** Presets set many TVs in one tap, such as opening or closing.
 - **Gives everyone the right access.** You decide what each role can do, and the activity log shows who changed what.
+- **Keeps sign-ins safe.** Every connection is encrypted, and two-step sign-in is there for anyone who wants it. An admin can require it.
 - **Works on what you have.** Use a phone, tablet or computer. Nothing to install on them.
 
 | Draw your own layout | On a phone |
@@ -31,7 +32,9 @@ scp viewpoint-install.sh you@your-server:
 ssh -t you@your-server bash viewpoint-install.sh
 ```
 
-When it finishes, it shows a web address and a setup code.
+When it finishes, it shows a web address, a setup code and a certificate fingerprint.
+
+Your browser warns you the first time you open the address. That's expected, because the certificate was made on your own server. Choose to continue. [Here's how to stop the warning.](#stop-the-browser-warning)
 
 **2. Create the admin account.** Open the address and enter the setup code. A new install has no accounts and no default password. This step creates the only one, and it can't be repeated.
 
@@ -45,8 +48,47 @@ When it finishes, it shows a web address and a setup code.
 
 **5. Draw your bar.** Open **Setup** and choose **Start with an empty floor plan** to clear the made-up bar. Then use **Edit layout** and **Add a TV**.
 
+**6. Turn on two-step sign-in.** Do this for the admin account at least. [See how below.](#two-step-sign-in)
+
 > [!IMPORTANT]
-> Sign-ins aren't encrypted yet. Keep Viewpoint on your own network, never open its port to the internet, and don't reuse a password you care about.
+> Keep Viewpoint on your own network and never forward its port from the internet. If you want to reach it from home, use a [Cloudflare tunnel](#reach-it-from-outside-optional).
+
+## Keeping it secure
+
+### Two-step sign-in
+
+Open your name, or **More** on a phone, and choose **Turn on two-step sign-in**. After your password, you enter a 6-digit code from an authenticator app such as Google Authenticator, Microsoft Authenticator or 1Password.
+
+<img src="docs/images/two-step.png" width="560" alt="Two-step sign-in setup with a QR code and a box for the 6-digit code">
+
+You also get ten recovery codes. Keep them somewhere other than your phone.
+
+- **Require it:** an admin can require it for everyone, or only for some roles, at the bottom of **People**. Anyone who doesn't have it sets it up before they can do anything else.
+- **Shared tablets:** PINs keep working on tablets an admin approved. The approved tablet counts as the second step.
+- **Lost phone:** sign in with a recovery code. If those are gone too, an admin can open the person under **People** and choose **Reset two-step sign-in**.
+- **Only admin locked out:** on the server, run `docker exec viewpoint node src/server/reset-two-step.ts <username>`.
+
+### Stop the browser warning
+
+Open your name and choose **Trust this device**. It has the certificate to download, steps for each kind of device, and a fingerprint to compare with the one the installer showed. You do this once per device.
+
+The certificate can only vouch for private addresses and local names, never for public websites. Give your server a fixed address. If the address changes, run the installer again.
+
+### Reach it from outside (optional)
+
+Viewpoint is ready for a [Cloudflare tunnel](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/), but nothing is set up for you. The rules for anyone coming through one are stricter, and they switch on by themselves:
+
+- Only people with two-step sign-in can get in.
+- First setup, PINs and tablet approval are refused.
+- Password guesses against one account are counted together, wherever they come from.
+
+To connect one, point the tunnel at `https://localhost:8080` when `cloudflared` runs on the same server. Leave certificate checking on, and set **CA Pool** to a copy of Viewpoint's certificate:
+
+```
+curl -k https://localhost:8080/api/certificate -o viewpoint.crt
+```
+
+Putting [Cloudflare Access](https://developers.cloudflare.com/cloudflare-one/access-controls/) in front adds another sign-in before anyone reaches Viewpoint. We recommend it.
 
 ### Good to know about the installer
 
@@ -85,16 +127,17 @@ Working on the code, or pointing a coding agent at it? Read [CLAUDE.md](CLAUDE.m
 
 ### Run it without Docker
 
-`npm run build`, then `npm start`. Data is kept in `data/viewpoint.db`. The first visit asks for the setup code printed in the terminal, then creates the admin account.
+`npm run build`, then `npm start`. Data is kept in `data/viewpoint.db`. The first visit asks for the setup code printed in the terminal, then creates the admin account. It uses the same encryption as a real install, so your browser warns you once.
 
 | Setting | Meaning |
 | --- | --- |
 | `--lan` | Accept connections from other devices. Without it, only this computer can connect. |
 | `--port` or `PORT` | Port to use, 8080 by default |
 | `VIEWPOINT_DB` | Where the database file lives |
-| `VIEWPOINT_HTTPS=1` | Set when Viewpoint is behind HTTPS, so sign-in cookies are only sent securely |
+| `VIEWPOINT_HOSTS` | Extra addresses or names for the certificate, separated by commas |
+| `VIEWPOINT_HTTPS=1` | Turns off Viewpoint's own encryption, for use behind a reverse proxy that already provides HTTPS. Make sure nothing else can reach the port. |
 
-Put it behind HTTPS before real staff use it over Wi-Fi. That is part of phase 2.
+Certificates and the key that protects two-step secrets are in `data/keys`. Back it up together with the database, and keep both private.
 
 ### How it fits together
 
@@ -102,6 +145,8 @@ Put it behind HTTPS before real staff use it over Wi-Fi. That is part of phase 2
 - `src/server/engine.ts`: checks every command, sends it, tracks what each device reports, and handles undo and presets
 - `src/server/devices.ts`: the small interface each device driver implements, and the simulator behind it today
 - `src/server/auth.ts`: passwords, PINs, sessions, roles
+- `src/server/two-step.ts`: authenticator codes, recovery codes and who must use them
+- `src/server/tls.ts`: the certificates, and sending plain connections to HTTPS
 - `src/server/app.ts`: the web API and the live update stream
 - `src/web`: the React app
 
