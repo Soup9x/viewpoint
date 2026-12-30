@@ -236,6 +236,7 @@ export async function buildApp(options: AppOptions) {
           .all() as { id: string; name: string }[],
       },
       certificate: certificates && !outside && !trusted?.covers(req.hostname) ? { fingerprint: certificates.fingerprint } : null,
+      trustedName: me && trusted ? trusted.liveName() : null,
       addressProblem: me?.roleId === 'admin' ? (trusted?.warning() ?? null) : null,
     };
   });

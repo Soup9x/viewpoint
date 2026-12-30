@@ -187,6 +187,7 @@ test('by hand: shows the record, waits until it is really there, then warns when
   expect(trusted.warning()).toMatch(/runs out in 2\d days/);
   vi.setSystemTime(Date.now() + 60 * 86_400_000);
   expect(trusted.warning()).toMatch(/has run out/);
+  expect(trusted.liveName()).toBeNull();
 });
 
 test('a refused check says why, and a wrong token says what it needs', async () => {
@@ -292,6 +293,10 @@ test('only an admin with a password can change it, and the name gets the public 
   expect(started.statusCode).toBe(200);
   expect(started.body).not.toContain(TOKEN);
   await settled(trusted);
+
+  const nameFor = async (cookies: Record<string, string>) =>
+    ((await app.inject({ url: '/api/session', cookies })).json() as { trustedName: string | null }).trustedName;
+  expect([await nameFor({}), await nameFor(manager)]).toEqual([null, NAME]);
 
   await app.listen({ port: 0, host: '127.0.0.1' });
   const { port } = app.server.address() as AddressInfo;

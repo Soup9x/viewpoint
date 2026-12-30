@@ -240,6 +240,8 @@ export interface SessionInfo {
   tablet: { name: string; people: { id: string; name: string }[] } | null;
   /** Lets a device trust the certificate Viewpoint made for itself. Null when it isn't using one. */
   certificate: { fingerprint: string } | null;
+  /** The real name whose certificate works right now. Only for people who are signed in. */
+  trustedName: string | null;
   /** Tells an admin that the trusted certificate needs attention before it runs out. */
   addressProblem: string | null;
 }

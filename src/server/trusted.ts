@@ -106,6 +106,12 @@ export class Trusted {
     return this.covers(host) ? this.context : undefined;
   }
 
+  /** The name people can open without a warning today, even while a certificate for a new one is on its way. */
+  liveName(): string | null {
+    const { current } = this.state;
+    return current && Date.parse(new X509Certificate(current.cert).validTo) > Date.now() ? current.name : null;
+  }
+
   private use(current: State['current']) {
     this.context = current && createSecureContext({ key: current.key, cert: current.cert, minVersion: 'TLSv1.2' });
   }
