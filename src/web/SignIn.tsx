@@ -14,6 +14,7 @@ const Card = ({ title, children }: { title: string; children: ReactNode }) => (
       </div>
       <h1>{title}</h1>
       {children}
+      <img className="maker" src="/havron-logo.svg" alt="Havron Technology" />
     </div>
   </main>
 );
