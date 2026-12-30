@@ -63,7 +63,7 @@ export function TrustedAddressCard() {
           {!working && problem && <p className="error" role="alert">{problem}</p>}
           {!working && record && (
             <>
-              <p>At the company that runs your domain’s public DNS, add this record. Don’t add it on the FortiGate or another DNS server inside the building, because Let’s Encrypt can’t see those.</p>
+              <p>At the company that runs your domain’s public DNS, add this record. Don’t add it on a DNS server inside the building, because Let’s Encrypt can’t see that.</p>
               <Field label="Type"><input readOnly value="TXT" /></Field>
               <Field label="Name" hint="Some companies add your domain by themselves. If so, leave the domain off the end."><input readOnly value={record.name} onFocus={(e) => e.target.select()} /></Field>
               <Field label="Value"><input readOnly value={record.value} onFocus={(e) => e.target.select()} /></Field>
@@ -134,12 +134,11 @@ const PointName = ({ name }: { name: string }) => (
   <details>
     <summary>Can’t open it? Point the name at this server</summary>
     <ol>
-      <li>On the FortiGate, open Network, DNS Servers. If it isn’t there, turn on DNS Database under System, Feature Visibility.</li>
-      <li>Create a DNS database: Type Primary, View Shadow, Domain Name {name.split('.').slice(1).join('.')}, Authoritative off.</li>
-      <li>Add an Address (A) entry: Hostname {name.split('.')[0]}, and this server’s own address{/^[\d.]+$/.test(location.hostname) ? `, ${location.hostname}` : ''}.</li>
-      <li>Under DNS Service on Interface, add the staff network and set Mode to Recursive.</li>
-      <li>In that network’s DHCP settings, make the FortiGate the DNS server. Then reconnect a phone to the Wi-Fi.</li>
+      <li>Find the DNS server your staff Wi-Fi uses. It’s often the firewall or router.</li>
+      <li>There, add an address (A) record: {name}, pointing to this server’s own address{/^[\d.]+$/.test(location.hostname) ? `, ${location.hostname}` : ''}.</li>
+      <li>If it makes you add all of {name.split('.').slice(1).join('.')}, set it to pass on names it doesn’t know (non-authoritative). Otherwise the rest of that domain stops opening here.</li>
+      <li>Reconnect a phone to the Wi-Fi and try again.</li>
     </ol>
-    <p>If one phone still can’t open it, turn off Private DNS, iCloud Private Relay or a VPN on that phone. Those skip the FortiGate.</p>
+    <p>If one phone still can’t open it, turn off Private DNS, iCloud Private Relay or a VPN on that phone. Those skip that DNS server.</p>
   </details>
 );

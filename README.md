@@ -99,33 +99,9 @@ You need a domain you own, and the server needs to reach the internet.
 - **Cloudflare:** paste an API token with **Zone Read** and **DNS Edit**, limited to that one domain. Viewpoint adds the record, removes it again, and renews by itself.
 - **Another company:** Viewpoint shows a TXT record to add there by hand. You repeat this at every renewal. That's every two months today, and more often as Let's Encrypt [shortens its certificates](https://letsencrypt.org/2026/10/07/64-day-certs). Admins see a warning when it's time.
 
-**2. Point the name at your server.** Do this on the DNS server your staff Wi-Fi uses. On a FortiGate, with your own domain, address and interface name:
+**2. Point the name at your server.** On the DNS server your staff Wi-Fi uses, add an address (A) record for the name with your server's own address, such as `192.168.1.20`. Your firewall or router may be that DNS server.
 
-```
-config system dns-database
-    edit "viewpoint"
-        set domain "example.com"
-        set type primary
-        set view shadow
-        set ttl 300
-        set authoritative disable
-        config dns-entry
-            edit 1
-                set type A
-                set hostname "viewpoint"
-                set ip 192.168.1.20
-            next
-        end
-    next
-end
-config system dns-server
-    edit "staff-wifi"
-        set mode recursive
-    next
-end
-```
-
-Keep `authoritative disable`. Without it, everything else on your domain, such as your website, stops opening on that network. Devices must also use the FortiGate as their DNS server, which you set in that network's DHCP settings.
+If it makes you add the whole domain and not just one name, set it to pass on names it doesn't know. The setting is often called non-authoritative. Without it, everything else on your domain, such as your website, stops opening on that network.
 
 **3. Leave out the port, if you like.** The address is `https://viewpoint.example.com:8080` until you run the installer again with `--port 443`. Then it's `https://viewpoint.example.com`.
 
@@ -134,9 +110,9 @@ Good to know:
 - People sign in again at the new address, and shared tablets need approving again.
 - The old address keeps working, with its warning.
 - The name appears in public certificate lists. Your server's address doesn't.
-- If the FortiGate inspects encrypted traffic, exempt `acme-v02.api.letsencrypt.org` and `api.cloudflare.com` for this server.
-- If one phone can't open the name, turn off Private DNS, iCloud Private Relay or a VPN on it. Those skip the FortiGate.
-- If only some devices can't open it, add any TXT record for the name itself, such as `viewpoint.example.com` with the value `internal`, at your public DNS company. The FortiGate may pass lookups it has no answer for, such as IPv6, to public DNS, and a few devices give up if that says the name doesn't exist.
+- If your firewall inspects encrypted traffic, exempt `acme-v02.api.letsencrypt.org` and `api.cloudflare.com` for this server.
+- If one phone can't open the name, turn off Private DNS, iCloud Private Relay or a VPN on it. Those skip your DNS server.
+- If only some devices can't open it, add any TXT record for the name itself, such as `viewpoint.example.com` with the value `internal`, at your public DNS company. Your DNS server may pass lookups it has no answer for, such as IPv6, to public DNS, and a few devices give up if that says the name doesn't exist.
 - If the certificate ever runs out, open Viewpoint by its IP address and renew it in **Setup**.
 
 ### Reach it from outside (optional)
