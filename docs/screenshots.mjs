@@ -23,7 +23,7 @@ const [demo, fresh] = await Promise.all([
 ]);
 const browser = await chromium.launch(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {});
 const open = async (width, height, port) => {
-  const page = await (await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 2 })).newPage();
+  const page = await (await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 2, ignoreHTTPSErrors: true })).newPage();
   page.setDefaultTimeout(8000);
   await page.goto(`http://localhost:${port}`);
   return page;
@@ -81,6 +81,12 @@ try {
       await page.getByRole('button', { name: 'Create a role' }).click();
       await page.getByRole('button', { name: 'Manager' }).click();
       await shot(page, 'new-role');
+      await page.getByRole('button', { name: 'Close' }).click();
+      await page.getByRole('button', { name: /^Alex Admin/ }).click();
+      await page.getByRole('button', { name: 'Turn on two-step sign-in' }).click();
+      await page.getByRole('button', { name: 'Set up' }).click();
+      await page.getByRole('img', { name: /QR code/ }).waitFor();
+      await shot(page, 'two-step');
     })(),
   ]);
 } finally {
