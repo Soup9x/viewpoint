@@ -6,7 +6,7 @@ See your whole bar from above, tap a TV, and turn it on or off or switch its inp
 ![Overhead view of a bar with three TVs selected and power and input buttons beside it](docs/images/overhead.png)
 
 > [!NOTE]
-> **This is a development trial.** The TVs are simulated, so it's safe to press anything. It can't control real equipment yet.
+> **This is a development trial.** Every TV is simulated until you [connect a real one](#connect-your-real-tvs). Control of real TVs is new and has only been tested against software that imitates them, so try one TV before relying on it.
 
 ## What it does
 
@@ -45,12 +45,39 @@ When it finishes, it shows a web address and a setup code.
 
 **5. Draw your bar.** Open **Setup** and choose **Start with an empty floor plan** to clear the made-up bar. Then use **Edit layout** and **Add a TV**.
 
+**6. Connect your TVs.** See the next section.
+
 > [!IMPORTANT]
 > Sign-ins aren't encrypted yet. Keep Viewpoint on your own network, never open its port to the internet, and don't reuse a password you care about.
 
+## Connect your real TVs
+
+Put the Viewpoint server on the same network as the TVs. It talks to them directly, with no cloud account. For each TV:
+
+1. Give the TV a fixed address in your router, so it doesn't change later.
+2. Get the TV ready, using the table below.
+3. In Viewpoint, open **Setup**, tap the TV and choose **Connect a real TV**. Pick the kind and enter its address.
+4. Check that each input's HDMI number matches the real cables, then try power and inputs.
+
+| TV | Get it ready | When you connect |
+| --- | --- | --- |
+| LG smart TV (webOS) | Allow turning it on over the network, often called **TV On With Mobile** or **Mobile TV On** | Choose **Yes** on the TV when it asks |
+| Sony BRAVIA | In the network settings, turn on **Pre-Shared Key** under IP control and make one up. Turn on **Control remotely** | Enter the Pre-Shared Key |
+| Samsung business display | Turn on network standby | Enter its PIN, if it has one |
+| Samsung home TV, Hisense, Roku TV | Not supported over the network. [Here's why](docs/plan.md#what-each-vendor-allows) | They need infrared, which isn't built yet |
+
+What to expect:
+
+- A command counts only once the TV reports the change, so you may see "Sending" for a few seconds. Turning a TV on can take up to 25.
+- Many TVs leave the network when they're off. Viewpoint then shows **Off** with **Last sent**, because it can't check.
+- TVs you haven't connected stay simulated and are marked **Practice**.
+- If a TV won't turn on, check its network setting above. It also has to be on the same network as the server, because the wake-up signal doesn't cross into another one.
+- The DIRECTV, EverPass and Roku boxes are never contacted. Viewpoint only switches the TV to their input.
+
 ### Good to know about the installer
 
-- It uses port 8080, or the next free one up to 8099. Choose your own with `--port 9000`.
+- It uses port 8080, or the next free one up to 8099. Choose your own with `--port 9000`. Ports below 1024 don't work.
+- It shares the server's own network, so it can wake sleeping TVs. If the server's firewall is on, allow the port, such as `sudo ufw allow 8080/tcp`.
 - To update, run a newer installer. Data is backed up first, and if the new version doesn't start, the old one comes back.
 - `--uninstall` removes the app and keeps its data, which lives in the Docker volume `viewpoint-data`.
 - `docker logs viewpoint` shows what it's doing, including the setup code until setup is finished.
@@ -100,7 +127,8 @@ Put it behind HTTPS before real staff use it over Wi-Fi. That is part of phase 2
 
 - `src/shared`: types and permissions used by both sides
 - `src/server/engine.ts`: checks every command, sends it, tracks what each device reports, and handles undo and presets
-- `src/server/devices.ts`: the small interface each device driver implements, and the simulator behind it today
+- `src/server/devices.ts`: the small interface each device driver implements, and the simulator
+- `src/server/drivers/`: real TVs. `lan.ts` does the waking, waiting and checking for every brand, and each brand has one file for its protocol
 - `src/server/auth.ts`: passwords, PINs, sessions, roles
 - `src/server/app.ts`: the web API and the live update stream
 - `src/web`: the React app
