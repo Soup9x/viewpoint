@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
-import type { Snapshot } from '../shared/types.ts';
+import type { LiveState } from '../shared/types.ts';
 
 /** Keeps the picture of every TV up to date, and says when the connection is lost. */
 export function useLive(onSignedOut: () => void) {
-  const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
+  const [snapshot, setSnapshot] = useState<LiveState | null>(null);
   const [connected, setConnected] = useState(true);
 
   useEffect(() => {
@@ -13,7 +13,7 @@ export function useLive(onSignedOut: () => void) {
     const open = () => {
       source = new EventSource('/api/stream');
       source.onmessage = (e) => {
-        setSnapshot(JSON.parse(e.data as string) as Snapshot);
+        setSnapshot(JSON.parse(e.data as string) as LiveState);
         setConnected(true);
       };
       source.addEventListener('signedout', () => {

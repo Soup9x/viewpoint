@@ -6,16 +6,18 @@ import { useLive } from './live.ts';
 import { People } from './People.tsx';
 import { Presets } from './Presets.tsx';
 import { SetupPage } from './SetupPage.tsx';
+import { Sound } from './Sound.tsx';
 import { ForcedPassword, PasswordForm, Setup, SignIn } from './SignIn.tsx';
 import { Remote } from './Remote.tsx';
 import { Channels } from './Tvs.tsx';
 import { Ctx, Dialog, Field, Icon, useAction, useCommands, type IconName } from './ui.tsx';
 
-type Page = 'tvs' | 'games' | 'presets' | 'activity' | 'people' | 'setup';
+type Page = 'tvs' | 'games' | 'presets' | 'sound' | 'activity' | 'people' | 'setup';
 const PAGES: { id: Page; label: string; icon: IconName; needs?: Permission; phoneOnly?: boolean }[] = [
   { id: 'tvs', label: 'TVs', icon: 'tv' },
   { id: 'games', label: 'On now', icon: 'games', phoneOnly: true },
   { id: 'presets', label: 'Presets', icon: 'presets', needs: 'presets.use' },
+  { id: 'sound', label: 'Sound', icon: 'speaker', needs: 'audio.control' },
   { id: 'activity', label: 'Activity', icon: 'more', needs: 'log.view' },
   { id: 'people', label: 'People', icon: 'more', needs: 'users.manage' },
   { id: 'setup', label: 'Setup', icon: 'more', needs: 'layout.edit' },
@@ -84,6 +86,7 @@ function Shell({ me, onTablet, refresh }: { me: Me; onTablet: boolean; refresh: 
     tvs: snapshot.channels ? <Channels view="tvs" /> : <Remote />,
     games: <Channels view="games" />,
     presets: <Presets />,
+    sound: <Sound />,
     activity: <Activity />,
     people: <People />,
     setup: <SetupPage />,

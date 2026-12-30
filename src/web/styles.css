@@ -330,3 +330,12 @@ span.fixture { pointer-events: none; }
   .plan.small:not(.editing) .tile .icon { display: none; }
   .plan.small .area h2, .plan.small .area > button:first-child { font-size: 10px; border-radius: 5px; }
 }
+
+/* Sound */
+.zone { flex-wrap: wrap; }
+.card > .zone-controls { flex: 1 0 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.volume { flex: 1 1 240px; display: flex; align-items: center; gap: 4px; }
+.volume input { flex: 1; min-width: 0; padding: 0; border: 0; background: none; accent-color: var(--orange); }
+.volume .icon-button { font-size: 1.5rem; }
+.volume output { width: 2.5em; text-align: right; font-variant-numeric: tabular-nums; }
+.with-status { display: flex; align-items: center; gap: 6px; }

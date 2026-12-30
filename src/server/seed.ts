@@ -91,10 +91,14 @@ export async function seedDemo(db: Db, auth: Auth) {
   seedRoles(db);
   setSetting(db, 'siteName', 'Demo bar');
   seedSite(db);
-  const people = [
+  const addZone = db.prepare('INSERT INTO audio_zones (id, name, kind, area_id, address, ref, sort) VALUES (?, ?, ?, ?, ?, ?, ?)');
+  addZone.run('sound-bar', 'Main bar speakers', 'bluos', 'main-bar', '', '', 1);
+  addZone.run('sound-dining', 'Dining room speakers', 'sonos', 'dining', '', '', 2);
+  addZone.run('sound-patio', 'Patio speakers', 'heos', 'patio', '', '', 3);
+  const people: (Omit<Parameters<Auth['createUser']>[0], 'password'>)[] = [
     { name: 'Alex Admin', username: 'admin', roleId: 'admin' },
-    { name: 'Morgan Manager', username: 'manager', roleId: 'manager' },
-    { name: 'Sam Shift', username: 'shift', roleId: 'shift-lead' },
+    { name: 'Morgan Manager', username: 'manager', roleId: 'manager', grants: ['audio.control'] },
+    { name: 'Sam Shift', username: 'shift', roleId: 'shift-lead', grants: ['audio.control'] },
     { name: 'Dee Dining', username: 'staff', roleId: 'staff', areaIds: ['dining'] },
   ];
   await Promise.all(people.map((p) => auth.createUser({ ...p, password: DEMO_PASSWORD, pin: DEMO_PIN })));

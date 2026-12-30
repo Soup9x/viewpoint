@@ -69,6 +69,12 @@ const MIGRATIONS = [
     x REAL NOT NULL, y REAL NOT NULL, w REAL NOT NULL, h REAL NOT NULL, sort INTEGER NOT NULL
   ) STRICT;
   `,
+  `
+  CREATE TABLE audio_zones (
+    id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL, area_id TEXT,
+    address TEXT NOT NULL, ref TEXT NOT NULL, sort INTEGER NOT NULL
+  ) STRICT;
+  `,
 ];
 
 export function openDb(file: string): Db {
