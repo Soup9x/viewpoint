@@ -4,8 +4,8 @@
 
 | Phase | What it adds | Needs first |
 | --- | --- | --- |
-| 1. App with simulated TVs | Power, inputs, layout drawing, accounts, roles, presets, activity log | Built, in trial |
-| 2. Pilot | Real power and input control on one TV of each brand, plus HTTPS | TV models, a server, a device network |
+| 1. App with simulated TVs | Power, inputs, layout drawing, accounts, roles, presets, activity log, encrypted sign-ins, two-step sign-in | Built, in trial |
+| 2. Pilot | Real power and input control on one TV of each brand | TV models, a server, a device network |
 | 3. Launch | Power and inputs for every standalone TV, and power for the shared group | Any infrared hardware the pilot calls for |
 | 4. Channels and events | DIRECTV channels and EverPass events | DIRECTV's written permission, EverPass API access |
 | 5. Shared group and extras | Input switching for a group of TVs fed by one switch or matrix, Roku by infrared, sound | Equipment models |
@@ -24,23 +24,31 @@ Known gaps:
 - Volume, mute, play and pause only. No choosing music, grouping, undo or presets.
 - BluOS documents mute both ways round. Viewpoint sends `mute=1` to mute, as the examples do, and shows what the player reports. Check it first on a real player.
 - Sonos's terms say commercial use may need an extra license. Ask Sonos before a business relies on it.
-- The Sonos secret and sign-in are stored unencrypted in the database, so treat backups as private.
 
 UniFi Play can't be controlled directly. Ubiquiti publishes no interface for it, and community tools sign in with a private certificate taken from Ubiquiti's own app. Shipping that would break when Ubiquiti replaces it, which has already happened, and would mean using a key that isn't ours. A workaround to try: plug a BluOS or HEOS player into the UniFi Play line input, leave the UniFi volume fixed, and control the player from Viewpoint.
 
 ## Known gaps
 
 - No real device drivers. `Simulator` in `src/server/devices.ts` stands in for everything.
-- No HTTPS. Sign-ins travel unencrypted, so use it only on a trusted network and with throwaway passwords.
+- Each device warns about the certificate until someone installs it there. A real domain name would avoid that.
+- If the server's address changes, the installer has to run again to put the new one in the certificate.
+- The Cloudflare tunnel rules are tested with made-up requests, not with a real tunnel. The installer doesn't set one up.
+- Two-step sign-in uses authenticator apps. Passkeys resist fake sign-in pages better, but they need a real domain name.
 - No scheduled backup. The installer makes a copy only before an update.
 - The shared group's input is simulated as if its TVs switch it. In reality a switch or matrix in front of them probably does.
 - Channel listings and games are made up.
 - The installer was tested on a real Docker daemon, not yet on an Ubuntu Server machine.
 - Screens were tested in Chromium at phone, tablet and computer sizes, not on real phones or iPads.
 
+## Reaching it from outside
+
+Viewpoint is never opened to the internet directly. A Cloudflare tunnel is an optional way to reach it from home. Requests that come through one carry the `CF-Connecting-IP` header, and `src/server/app.ts` treats those as outside: two-step sign-in is needed, and first setup, PINs and tablet approval are refused. Anyone on the bar's network could add that header, but it only puts them under the stricter rules. Never use it to give someone more access.
+
 ## Good review targets
 
 - Sign-in, PIN lockout, sessions and role checks: `src/server/auth.ts`, `src/server/app.ts`
+- Two-step sign-in: `src/server/two-step.ts`
+- Certificates, written out byte by byte: `src/server/tls.ts`
 - Undo, presets, queueing and polling when two people act at once: `src/server/engine.ts`
 - Update and rollback: `deploy/install.sh`
 

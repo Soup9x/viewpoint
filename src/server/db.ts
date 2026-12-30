@@ -70,6 +70,17 @@ const MIGRATIONS = [
   ) STRICT;
   `,
   `
+  CREATE TABLE two_step (
+    user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    secret TEXT NOT NULL, last_step INTEGER NOT NULL,
+    fails INTEGER NOT NULL DEFAULT 0, locked_until INTEGER NOT NULL DEFAULT 0
+  ) STRICT;
+  CREATE TABLE recovery_codes (
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    code_hash TEXT NOT NULL, PRIMARY KEY (user_id, code_hash)
+  ) STRICT;
+  `,
+  `
   CREATE TABLE audio_zones (
     id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL, area_id TEXT,
     address TEXT NOT NULL, ref TEXT NOT NULL, sort INTEGER NOT NULL

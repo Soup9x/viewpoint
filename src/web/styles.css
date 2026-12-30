@@ -194,6 +194,17 @@ details .row { margin-top: 8px; flex-wrap: wrap; }
 .templates { display: flex; flex-wrap: wrap; gap: 8px; }
 .templates [aria-pressed='true'] { border-color: var(--orange); box-shadow: 0 0 0 1px var(--orange); }
 
+/* Two-step sign-in and certificates */
+.two-step { display: grid; gap: 14px; }
+.two-step ol { list-style: decimal; padding-left: 1.4em; display: grid; gap: 6px; }
+.two-step .button { display: grid; place-items: center; min-height: 44px; padding: 0 16px; border-radius: 10px; border: 1px solid var(--edge); background: var(--raised); color: inherit; font-weight: 600; text-align: center; text-decoration: none; }
+.qr { width: min(220px, 100%); justify-self: center; border-radius: 8px; }
+.code { text-align: center; font-size: 1.5rem; letter-spacing: 0.25em; }
+.setup-key { overflow-wrap: anywhere; font-size: 0.9375rem; user-select: all; }
+.recovery-codes { list-style: none; margin: 0; padding: 14px; display: grid; gap: 6px; justify-content: center; border: 1px solid var(--edge); border-radius: 10px; font-family: ui-monospace, monospace; user-select: all; }
+.policy { display: grid; justify-items: start; }
+.policy-roles { padding-left: 32px; }
+
 /* Setup */
 .setup { max-width: 1100px; margin: 0 auto; display: grid; gap: 16px; }
 .setup-tile { background: var(--raised); }

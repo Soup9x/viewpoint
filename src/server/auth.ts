@@ -1,13 +1,18 @@
 import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
 import { ALL_PERMISSIONS, PASSWORD_ONLY, type Me, type Permission, type Role } from '../shared/types.ts';
-import { newId, type Db } from './db.ts';
+import { newId, writeLog, type Db } from './db.ts';
 import { UserError } from './errors.ts';
+import { Limiter, tooMany } from './limiter.ts';
+import { TwoStep } from './two-step.ts';
+import { Vault } from './vault.ts';
 
 const MINUTE = 60_000;
 export const PASSWORD_SESSION = 7 * 24 * 60 * MINUTE;
 export const PIN_SESSION = 12 * 60 * MINUTE;
 /** A shared tablet goes back to the name list after this long without a touch. */
 export const PIN_IDLE = 15 * MINUTE;
+/** How long someone has to type the code after their password. */
+const TICKET_TIME = 5 * MINUTE;
 
 const SCRYPT = { N: 32768, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
 
@@ -37,7 +42,18 @@ export const hashToken = (token: string) => createHash('sha256').update(token).d
 export interface Actor extends Me {
   areaIds: string[] | null;
   sessionHash: string;
+  /** This session was opened with a code, not only a password or PIN. */
+  verified: boolean;
+  signedInAt: number;
 }
+
+/** Where a sign-in comes from. `outside` means through a Cloudflare tunnel, not the bar's own network. */
+export interface Origin {
+  address: string;
+  outside: boolean;
+}
+
+type Via = 'password' | 'two-step' | 'pin';
 
 export interface UserRecord {
   id: string;
@@ -97,11 +113,15 @@ function permissionsOf(user: UserRecord, role: Role): Permission[] {
 
 export class Auth {
   private db: Db;
-  /** Failed password tries, kept in memory: address and username -> count and lock time. */
-  private fails = new Map<string, { count: number; until: number }>();
+  readonly twoStep: TwoStep;
+  private tries = new Limiter(5);
+  private outsideTries = new Limiter(30);
+  /** People who gave the right password and still owe a code. */
+  private tickets = new Map<string, { userId: string; passwordHash: string; until: number }>();
 
-  constructor(db: Db) {
+  constructor(db: Db, vault = new Vault(randomBytes(32))) {
     this.db = db;
+    this.twoStep = new TwoStep(db, vault);
   }
 
   hasUsers() {
@@ -145,27 +165,56 @@ export class Auth {
     return id;
   }
 
-  async signInWithPassword(username: string, password: string, address: string): Promise<string> {
-    const key = `${address}|${username.toLowerCase()}`;
-    const now = Date.now();
-    const entry = this.fails.get(key) ?? { count: 0, until: 0 };
-    if (entry.until > now) throw tooMany(entry.until - now);
-    // Counted before the slow check, so parallel guesses can't slip past the limit.
-    entry.count++;
-    if (entry.count >= 5) entry.until = now + Math.min(15, 2 ** (entry.count - 5)) * MINUTE;
-    if (this.fails.size > 5000) this.fails.clear();
-    this.fails.set(key, entry);
-
+  /** Checks a password, slowing down anyone who keeps guessing. */
+  async checkPassword(username: string, password: string, from: Origin): Promise<UserRecord> {
+    const name = username.toLowerCase();
+    const key = `${from.address}|${name}`;
     const user = this.db.prepare('SELECT * FROM users WHERE username = ?').get(username) as unknown as
       | UserRecord
       | undefined;
+    // Outside, one attacker can use many addresses, so tries at one account are also counted together.
+    // Kept apart from the bar's own network, so nobody outside can lock staff out.
+    const here = this.tries.count(key);
+    const paused = (from.outside && this.outsideTries.count(name)) || here;
+    if (paused && user) writeLog(this.db, null, `Too many wrong passwords for ${user.name}. Sign-in is paused for a while`, false);
+
     const ok = await checkSecret(password, user?.password_hash ?? DUMMY);
     if (!user || !ok || !user.active) {
       throw new UserError(401, 'bad_login', "That username and password don't match.");
     }
-    this.fails.delete(key);
+    this.tries.clear(key);
+    this.outsideTries.clear(name);
+    return user;
+  }
+
+  /** Signs someone in, or returns a short-lived ticket when a code is needed too. */
+  async signInWithPassword(username: string, password: string, from: Origin): Promise<{ token: string } | { ticket: string }> {
+    const user = await this.checkPassword(username, password, from);
     this.db.prepare('UPDATE users SET pin_fails = 0, pin_locked_until = 0 WHERE id = ?').run(user.id);
-    return this.startSession(user.id, 'password', null);
+    if (this.twoStep.isOn(user.id)) {
+      const now = Date.now();
+      for (const [old, t] of this.tickets) if (t.until < now) this.tickets.delete(old);
+      const ticket = newToken();
+      this.tickets.set(hashToken(ticket), { userId: user.id, passwordHash: user.password_hash, until: now + TICKET_TIME });
+      return { ticket };
+    }
+    if (from.outside) {
+      throw new UserError(403, 'two_step_needed', "Signing in from outside needs two-step sign-in. Turn it on while you're on the bar's network.");
+    }
+    return { token: this.startSession(user.id, 'password', null) };
+  }
+
+  finishSignIn(ticket: string, code: string): string {
+    const hash = hashToken(ticket);
+    const held = this.tickets.get(hash);
+    const user = held && getUser(this.db, held.userId);
+    if (!held || held.until < Date.now() || !user?.active || user.password_hash !== held.passwordHash) {
+      this.tickets.delete(hash);
+      throw new UserError(401, 'expired', 'That took too long. Enter your password again.');
+    }
+    this.twoStep.check(user, code);
+    this.tickets.delete(hash);
+    return this.startSession(user.id, 'two-step', null);
   }
 
   async signInWithPin(userId: string, pin: string, tabletId: string): Promise<string> {
@@ -186,7 +235,7 @@ export class Auth {
     return this.startSession(userId, 'pin', tabletId);
   }
 
-  startSession(userId: string, via: 'password' | 'pin', tabletId: string | null): string {
+  startSession(userId: string, via: Via, tabletId: string | null): string {
     const token = newToken();
     const now = Date.now();
     this.db.prepare('DELETE FROM sessions WHERE created_at < ?').run(now - PASSWORD_SESSION);
@@ -197,7 +246,7 @@ export class Auth {
   /** Looks up a session. `touch` marks real activity, which keeps a tablet session open. */
   actor(sessionHash: string, touch: boolean): Actor | null {
     const s = this.db.prepare('SELECT * FROM sessions WHERE token_hash = ?').get(sessionHash) as
-      | { user_id: string; via: 'password' | 'pin'; created_at: number; seen_at: number }
+      | { user_id: string; via: Via; created_at: number; seen_at: number }
       | undefined;
     if (!s) return null;
     const now = Date.now();
@@ -214,6 +263,7 @@ export class Auth {
       this.db.prepare('UPDATE sessions SET seen_at = ? WHERE token_hash = ?').run(now, sessionHash);
     }
     const role = getRole(this.db, user.role_id);
+    const twoStep = this.twoStep.isOn(user.id);
     let permissions = permissionsOf(user, role);
     if (s.via === 'pin') permissions = permissions.filter((p) => !PASSWORD_ONLY.includes(p));
     return {
@@ -223,12 +273,23 @@ export class Auth {
       roleName: role.name,
       rank: role.rank,
       permissions,
-      via: s.via,
+      via: s.via === 'pin' ? 'pin' : 'password',
+      verified: s.via === 'two-step',
+      signedInAt: s.created_at,
       mustChangePassword: user.must_change === 1,
+      twoStep,
+      // A PIN only works on a tablet an admin approved, so the tablet is already the second step.
+      mustSetUpTwoStep: s.via !== 'pin' && !twoStep && this.twoStep.isRequired(role.id),
       hasPin: user.pin_hash !== null,
       areaIds: role.areaScoped ? (JSON.parse(user.area_ids) as string[]) : null,
       sessionHash,
     };
+  }
+
+  /** Turning on two-step sign-in proves it for the session that did it, and signs out every other one. */
+  markVerified(actor: Actor) {
+    this.db.prepare("UPDATE sessions SET via = 'two-step' WHERE token_hash = ?").run(actor.sessionHash);
+    this.endAllSessions(actor.id, actor.sessionHash);
   }
 
   endSession(sessionHash: string) {
@@ -239,9 +300,6 @@ export class Auth {
     this.db.prepare('DELETE FROM sessions WHERE user_id = ? AND token_hash <> ?').run(userId, except);
   }
 }
-
-const tooMany = (ms: number) =>
-  new UserError(429, 'locked', `Too many tries. Wait ${Math.ceil(ms / MINUTE)} min and try again.`);
 
 export function need(actor: Actor, permission: Permission) {
   if (actor.permissions.includes(permission)) return;

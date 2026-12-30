@@ -97,11 +97,16 @@ if ! d build -t "$IMAGE" - <"$work/app.tar.gz" >"$work/build.log" 2>&1; then
   die 'the build failed. The server needs internet access to Docker Hub the first time. Anything already running was left alone.'
 fi
 
+ip=$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -n1 || true)
+[ -n "$ip" ] || ip=$(hostname -I 2>/dev/null | cut -d' ' -f1 || true)
+# The container can't see the server's own addresses, and the certificate has to name them.
+hosts=$({ echo "$ip"; hostname; hostname -I; } 2>/dev/null | tr -s ' \n' ',,' || true)
+
 tz=$(timedatectl show -p Timezone --value 2>/dev/null || cat /etc/timezone 2>/dev/null || true)
 start() {
   d run -d --name "$NAME" --init --restart unless-stopped \
     --label com.havron.viewpoint=1 --label "com.havron.viewpoint.port=$port" \
-    -p "$port:8080" -v "$VOLUME:/data" -e "TZ=${tz:-UTC}" \
+    -p "$port:8080" -v "$VOLUME:/data" -e "TZ=${tz:-UTC}" -e "VIEWPOINT_HOSTS=$hosts" \
     --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges \
     --log-opt max-size=10m --log-opt max-file=3 \
     "$IMAGE" >/dev/null
@@ -109,7 +114,7 @@ start() {
 healthy() {
   local i
   for i in $(seq 1 30); do
-    if d exec "$NAME" node -e "fetch('http://127.0.0.1:8080/api/session').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))" >/dev/null 2>&1; then return 0; fi
+    if d exec "$NAME" node src/server/health.ts >/dev/null 2>&1; then return 0; fi
     sleep 1
   done
   return 1
@@ -160,16 +165,21 @@ for old in $(d image ls --filter label=com.havron.viewpoint=1 --format '{{.Repos
   if [ "$old" != "$IMAGE" ]; then d image rm "$old" >/dev/null 2>&1 || true; fi
 done
 
-ip=$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -n1 || true)
-[ -n "$ip" ] || ip=$(hostname -I 2>/dev/null | cut -d' ' -f1 || true)
+fingerprint=$(d logs "$NAME" 2>&1 | sed -n 's/.*Certificate fingerprint: *//p' | tail -n1)
 code=$(d logs "$NAME" 2>&1 | sed -n 's/.*First-time setup code: *//p' | tail -n1)
 
 say "Viewpoint $VERSION is running."
 echo
-echo "  Open:        http://${ip:-this-server}:$port"
+echo "  Open:        https://${ip:-this-server}:$port"
 if [ -n "$code" ]; then echo "  Setup code:  $code"; fi
 echo
 echo 'It starts again by itself when the server restarts. All TVs are still simulated.'
-echo 'Sign-ins are not encrypted yet, so keep this port on your own network, never open to the internet.'
+echo
+echo 'Your browser will warn you the first time, because the certificate was made on this server.'
+echo 'Choose to continue. To stop the warning on a device, sign in, open your name and choose Trust this device.'
+echo 'It shows a fingerprint. Only trust it if it matches this one:'
+echo "  $fingerprint"
+echo
+echo 'Keep this port on your own network. Never forward it from the internet.'
 exit 0
 #__APP__

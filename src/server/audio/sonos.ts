@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import type { FoundSpeaker, SonosStatus } from '../../shared/types.ts';
 import { getSetting, setSetting, type Db } from '../db.ts';
 import { UserError } from '../errors.ts';
+import { Vault } from '../vault.ts';
 import { ANSWER_WITHIN, AudioError, type AudioDriver } from './driver.ts';
 
 const LOGIN = 'https://api.sonos.com/login/v3/oauth';
@@ -40,13 +41,16 @@ class SignInOver extends AudioError {}
  */
 export class Sonos {
   private db: Db;
+  private vault: Vault;
   private fetch: typeof fetch;
   private access: { token: string; until: number } | null = null;
   private refreshing: Promise<string> | null = null;
   private groups: { at: number; list: Promise<{ groups: Group[]; players: Player[] }> } | null = null;
 
-  constructor(db: Db, fetcher: typeof fetch = fetch) {
+  /** Without a vault, the sign-in only lasts until a restart. */
+  constructor(db: Db, vault = new Vault(randomBytes(32)), fetcher: typeof fetch = fetch) {
     this.db = db;
+    this.vault = vault;
     this.fetch = async (input, init) => {
       try {
         return await fetcher(input, init);
@@ -58,11 +62,17 @@ export class Sonos {
 
   private account(): Account | null {
     const saved = getSetting(this.db, SETTING);
-    return saved ? (JSON.parse(saved) as Account) : null;
+    if (!saved) return null;
+    try {
+      return JSON.parse(this.vault.open(saved, SETTING).toString()) as Account;
+    } catch {
+      // The key file is gone, for example after restoring only the database. Sonos has to be connected again.
+      return null;
+    }
   }
 
   private save(account: Account) {
-    setSetting(this.db, SETTING, JSON.stringify(account));
+    setSetting(this.db, SETTING, this.vault.seal(Buffer.from(JSON.stringify(account)), SETTING));
   }
 
   /** Never includes the secret or tokens. */

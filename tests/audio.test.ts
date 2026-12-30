@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { createSocket } from 'node:dgram';
 import { createServer as httpServer, type Server } from 'node:http';
 import { createServer as tcpServer, type AddressInfo, type Server as TcpServer } from 'node:net';
@@ -8,7 +9,8 @@ import { AudioEngine } from '../src/server/audio/engine.ts';
 import { findHeos, heosDriver } from '../src/server/audio/heos.ts';
 import { Sonos } from '../src/server/audio/sonos.ts';
 import type { Actor } from '../src/server/auth.ts';
-import { openDb } from '../src/server/db.ts';
+import { getSetting, openDb } from '../src/server/db.ts';
+import { Vault } from '../src/server/vault.ts';
 import type { LiveState } from '../src/shared/types.ts';
 import { start } from './helpers.ts';
 
@@ -112,24 +114,28 @@ function fakeSonos() {
   }) as typeof fetch;
   return { fetcher, calls, trouble, regroup: () => { groupId = 'G2'; }, expire: () => { token++; } };
 }
+const vault = new Vault(randomBytes(32));
 const KEY = { clientId: 'key', secret: 'hush', redirectUri: 'https://example.com/sonos' };
 
 test('Sonos: sign-in is checked, and the secret and tokens never leave the server', async () => {
   const db = openDb(':memory:');
   const fake = fakeSonos();
-  const sonos = new Sonos(db, fake.fetcher);
+  const sonos = new Sonos(db, vault, fake.fetcher);
   const state = new URL(sonos.start(KEY)).searchParams.get('state')!;
   await expect(sonos.finish('https://example.com/sonos?code=c&state=wrong')).rejects.toThrow("isn't from this sign-in");
   expect(fake.calls).toEqual([]);
   await sonos.finish(`https://example.com/sonos?code=c&state=${state}`);
   expect(sonos.status()).toEqual({ connected: true, clientId: 'key', redirectUri: KEY.redirectUri });
+  // The database holds nothing readable, and is no use without the key file.
+  expect(getSetting(db, 'sonos')).not.toMatch(/hush|R1|key/);
+  expect(new Sonos(db, undefined, fake.fetcher).status().connected).toBe(false);
   // Still connected after a restart.
-  expect(await new Sonos(db, fake.fetcher).find()).toEqual([{ ref: 'P1', name: 'Dining' }]);
+  expect(await new Sonos(db, vault, fake.fetcher).find()).toEqual([{ ref: 'P1', name: 'Dining' }]);
 });
 
 test('Sonos: renews an expired sign-in once, and follows a speaker to its new group', async () => {
   const fake = fakeSonos();
-  const sonos = new Sonos(openDb(':memory:'), fake.fetcher);
+  const sonos = new Sonos(openDb(':memory:'), vault, fake.fetcher);
   const state = new URL(sonos.start(KEY)).searchParams.get('state')!;
   await sonos.finish(`https://example.com/sonos?code=c&state=${state}`);
   const d = sonos.driver('P1');
@@ -214,7 +220,7 @@ test('only addresses on the building\'s own network can be added', async () => {
 
 async function connectedSonos(db = openDb(':memory:')) {
   const fake = fakeSonos();
-  const sonos = new Sonos(db, fake.fetcher);
+  const sonos = new Sonos(db, vault, fake.fetcher);
   await sonos.finish(`https://example.com/sonos?code=c&state=${new URL(sonos.start(KEY)).searchParams.get('state')}`);
   return { db, fake, sonos };
 }

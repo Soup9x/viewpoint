@@ -1,13 +1,18 @@
-import { networkInterfaces } from 'node:os';
+import type { Server as HttpsServer } from 'node:https';
+import { hostname, networkInterfaces } from 'node:os';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { buildApp } from './app.ts';
 import { AudioEngine } from './audio/engine.ts';
+import { Sonos } from './audio/sonos.ts';
 import { Auth, seedRoles } from './auth.ts';
 import { openDb } from './db.ts';
 import { Simulator } from './devices.ts';
 import { Engine } from './engine.ts';
 import { DEMO_PASSWORD, DEMO_PIN, seedDemo, seedSite } from './seed.ts';
+import { loadCertificates, secureFront } from './tls.ts';
+import { openVault } from './vault.ts';
 
 const { values: args } = parseArgs({
   options: {
@@ -30,16 +35,28 @@ if (args.demo) {
   if (!db.prepare('SELECT 1 FROM areas LIMIT 1').get()) seedSite(db);
 }
 
+// Real installs always encrypt. The demo has nothing to protect, and a browser would only warn about it.
+const behindHttps = process.env.VIEWPOINT_HTTPS === '1';
+const encrypted = !args.demo && !behindHttps;
+const keys = join(dirname(dbFile), 'keys');
+const addresses = Object.values(networkInterfaces()).flatMap((list) => list ?? []);
+const certificates = () =>
+  loadCertificates(keys, [...(process.env.VIEWPOINT_HOSTS ?? '').split(','), hostname(), ...addresses.map((a) => a.address)]);
+const tls = encrypted ? certificates() : undefined;
+
 const engine = new Engine(db, new Simulator(), { channels: args.channels });
+const vault = args.demo ? undefined : openVault(keys);
 // Demo speakers are pretend. Otherwise, only speakers an admin adds are ever contacted.
-const audio = new AudioEngine(db, { simulated: args.demo });
+const audio = new AudioEngine(db, { simulated: args.demo, sonos: new Sonos(db, vault) });
 const { app, auth, setupCode } = await buildApp({
   db,
   engine,
   audio,
   demo: args.demo,
   webRoot: fileURLToPath(new URL('../../dist', import.meta.url)),
-  secureCookies: process.env.VIEWPOINT_HTTPS === '1',
+  behindHttps,
+  ...(tls && { certificates: tls }),
+  ...(vault && { vault }),
 });
 
 let polling = false;
@@ -58,21 +75,37 @@ const poller = setInterval(async () => {
 const audioPoller = setInterval(() => audio.poll().catch((err: unknown) => console.error(err)), 1000);
 
 const port = Number(args.port);
-await app.listen({ port, host: args.lan ? '0.0.0.0' : '127.0.0.1' });
+const host = args.lan ? '0.0.0.0' : '127.0.0.1';
+const front = tls ? secureFront(app.server as HttpsServer) : null;
+let renewer: NodeJS.Timeout | undefined;
+if (front) {
+  await app.ready();
+  await new Promise<void>((resolve, reject) => front.once('error', reject).listen(port, host, resolve));
+  renewer = setInterval(() => {
+    try {
+      const { key, cert } = certificates();
+      (app.server as HttpsServer).setSecureContext({ key, cert, minVersion: 'TLSv1.2' });
+    } catch (err) {
+      console.error(err);
+    }
+  }, 12 * 3600_000);
+} else {
+  await app.listen({ port, host });
+}
+const scheme = tls ? 'https' : 'http';
 
 if (process.env.VIEWPOINT_CONTAINER === '1') {
   // Addresses in here belong to the container, so the installer prints the real one.
   console.log('\nViewpoint is running with simulated TVs.');
 } else {
-  console.log(`\nViewpoint is running with simulated TVs.\n\n  This computer:  http://localhost:${port}`);
+  console.log(`\nViewpoint is running with simulated TVs.\n\n  This computer:  ${scheme}://localhost:${port}`);
   if (args.lan) {
-    for (const list of Object.values(networkInterfaces())) {
-      for (const net of list ?? []) {
-        if (net.family === 'IPv4' && !net.internal) console.log(`  Same network:   http://${net.address}:${port}`);
-      }
+    for (const net of addresses) {
+      if (net.family === 'IPv4' && !net.internal) console.log(`  Same network:   ${scheme}://${net.address}:${port}`);
     }
   }
 }
+if (tls) console.log(`\n  Certificate fingerprint: ${tls.fingerprint}`);
 if (args.demo) {
   console.log(`\n  Sign in as admin, manager, shift or staff.\n  Password: ${DEMO_PASSWORD}   PIN: ${DEMO_PIN}\n  Everything resets when you stop it.\n`);
 } else if (!auth.hasUsers()) {
@@ -83,6 +116,8 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   process.once(signal, async () => {
     clearInterval(poller);
     clearInterval(audioPoller);
+    clearInterval(renewer);
+    front?.close();
     await app.close();
     await engine.idle();
     await audio.idle();
