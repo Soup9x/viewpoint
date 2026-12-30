@@ -1,4 +1,4 @@
-import type { BoxKind, Brand, Control, PresetItem } from '../shared/types.ts';
+import type { BoxKind, Brand, Control, FixtureKind, PresetItem } from '../shared/types.ts';
 import { seedRoles, type Auth } from './auth.ts';
 import { setSetting, tx, type Db } from './db.ts';
 
@@ -38,6 +38,16 @@ export function seedSite(db: Db) {
   tx(db, () => {
     const addArea = db.prepare('INSERT INTO areas VALUES (?, ?, ?, ?, ?, ?)');
     for (const a of areas) addArea.run(...a);
+    const fixtures: [FixtureKind, string, number, number, number, number][] = [
+      ['bar', 'Bar counter', 14, 17.5, 34, 3.5],
+      ['door', 'Entrance', 24, 37, 10, 1.5],
+      ['table', 'Pool table', 74, 17.5, 14, 3.5],
+      ['table', '', 5, 62, 7, 5], ['table', '', 19.5, 62, 7, 5], ['table', '', 34, 62, 7, 5],
+      ['text', 'Kitchen', 47, 65, 12, 3],
+      ['round', '', 70, 62, 5, 5], ['round', '', 79.5, 62, 5, 5], ['round', '', 89, 62, 5, 5],
+    ];
+    const addFixture = db.prepare('INSERT INTO fixtures VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
+    fixtures.forEach((f, i) => addFixture.run(`fixture-${i + 1}`, ...f, i));
     const addScreen = db.prepare('INSERT INTO screens VALUES (?, ?, ?, ?, ?, ?, ?)');
     const addTv = db.prepare('INSERT INTO tvs VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
     const addBox = db.prepare('INSERT INTO boxes VALUES (?, ?, ?, ?, ?, ?, ?)');
@@ -62,9 +72,10 @@ export function seedSite(db: Db) {
       boxId: `${screenId}-directv`,
       contentId,
     });
+    const hasEverpass = (id: string) => id === 'big-four' || singles.some((s) => s[0] === id && s[6].includes('everpass'));
     const presets: [string, PresetItem[]][] = [
       ['Opening', everyone.map((id) => item(id, id.startsWith('dining') ? 'ch:202' : 'ch:206'))],
-      ['Football Sunday', everyone.map((id, i) => item(id, ['ch:206', 'ch:209', 'ch:212'][i % 3]!))],
+      ['Football Sunday', everyone.map((id, i) => (i % 2 && hasEverpass(id) ? { ...item(id, ''), boxId: `${id}-everpass`, contentId: null } : item(id, 'ch:212')))],
       ['Family dinner', everyone.filter((id) => id.startsWith('dining')).map((id, i) => item(id, i % 2 ? 'ch:278' : 'ch:231'))],
       ['Closing', everyone.map((screenId) => ({ screenId, on: [], boxId: null, contentId: null }))],
     ];

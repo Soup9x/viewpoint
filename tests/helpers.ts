@@ -6,10 +6,10 @@ import { Engine } from '../src/server/engine.ts';
 import { DEMO_PASSWORD, seedDemo } from '../src/server/seed.ts';
 import type { ScreenView, Snapshot } from '../src/shared/types.ts';
 
-export async function start(delay = 0) {
+export async function start(delay = 0, channels = true) {
   const db = openDb(':memory:');
   await seedDemo(db, new Auth(db));
-  const engine = new Engine(db, new Simulator(delay));
+  const engine = new Engine(db, new Simulator(delay), { channels });
   const { app } = await buildApp({ db, engine, demo: true });
 
   /** A browser: keeps its cookies between requests. */

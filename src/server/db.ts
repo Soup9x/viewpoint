@@ -63,6 +63,12 @@ const MIGRATIONS = [
   ) STRICT;
   CREATE INDEX log_at ON log(at);
   `,
+  `
+  CREATE TABLE fixtures (
+    id TEXT PRIMARY KEY, kind TEXT NOT NULL, label TEXT NOT NULL,
+    x REAL NOT NULL, y REAL NOT NULL, w REAL NOT NULL, h REAL NOT NULL, sort INTEGER NOT NULL
+  ) STRICT;
+  `,
 ];
 
 export function openDb(file: string): Db {

@@ -155,6 +155,6 @@ test('the last known state survives a restart', async () => {
   const b = await t.as('shift');
   await b.apply([{ screenId: 'bar-1', contentId: 'ch:362' }]);
   await t.engine.idle();
-  const again = new Engine(t.db, new Simulator(0));
+  const again = new Engine(t.db, new Simulator(0), { channels: true });
   expect(again.capturePreset(['bar-1'])[0]!.contentId).toBe('ch:362');
 });

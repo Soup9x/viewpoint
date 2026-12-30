@@ -16,9 +16,12 @@ export default defineConfig({
     { name: 'tablet', use: { viewport: { width: 1180, height: 820 }, hasTouch: true } },
     { name: 'phone', use: { ...devices['iPhone 14'], defaultBrowserType: 'chromium' } },
   ],
-  webServer: {
-    command: `node src/server/main.ts --demo --port ${PORT}`,
-    url: `http://localhost:${PORT}/api/session`,
+  webServer: [
+    { port: PORT, flags: '' },
+    { port: PORT + 1, flags: ' --channels' },
+  ].map(({ port, flags }) => ({
+    command: `node src/server/main.ts --demo --port ${port}${flags}`,
+    url: `http://localhost:${port}/api/session`,
     reuseExistingServer: false,
-  },
+  })),
 });

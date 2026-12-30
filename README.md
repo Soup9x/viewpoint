@@ -17,13 +17,20 @@ Open http://localhost:8080 and sign in as `admin`, `manager`, `shift` or `staff`
 
 To use it from a phone or tablet on the same Wi-Fi, run `npm run demo -- --lan` and open the address it prints. Your computer's firewall may ask you to allow it.
 
-### A pretend game day
+### A pretend shift
 
-1. As `shift`, pick a game on the right, tap a few TVs, then **Show**. Press **Undo**.
-2. Change the **Big Four** group. It asks first, because its sound can feed the building's speakers.
+1. As `shift`, tap a few TVs, or a room name, then turn them on or off or pick an input. Press **Undo**.
+2. Tap **Select all**, then **Turn off**. It asks first, because the **Big Four** group's sound can feed the building's speakers.
 3. As `staff`, try to change a TV outside the dining room.
-4. As `admin`, open **Setup**, tap a TV, and use **Practice** to unplug it. Then try to change it.
-5. In **Setup**, approve your tablet, then sign out to see the name and PIN screen.
+4. As `admin`, open **Setup**, then **Edit layout**. Add a bar counter, tables or walls, and drag the TVs to where they hang.
+5. In **Setup**, tap a TV and use **Practice** to unplug it. Then try to change it.
+6. In **Setup**, approve your tablet, then sign out to see the name and PIN screen.
+
+**Start with an empty floor plan** in Setup removes the made-up bar so you can draw the real one.
+
+### Channels come after launch
+
+Launch covers power and inputs, so Viewpoint contacts only the TVs. To preview game and channel picking, run `npm run demo -- --channels`.
 
 ## Install it on a server
 

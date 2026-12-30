@@ -14,6 +14,8 @@ const { values: args } = parseArgs({
     demo: { type: 'boolean', default: false },
     /** Let phones and tablets on the same network connect. */
     lan: { type: 'boolean', default: false },
+    /** Preview channel and event picking, which comes after launch. */
+    channels: { type: 'boolean', default: false },
     port: { type: 'string', default: process.env.PORT ?? '8080' },
   },
 });
@@ -27,7 +29,7 @@ if (args.demo) {
   if (!db.prepare('SELECT 1 FROM areas LIMIT 1').get()) seedSite(db);
 }
 
-const engine = new Engine(db, new Simulator());
+const engine = new Engine(db, new Simulator(), { channels: args.channels });
 const { app, auth, setupCode } = await buildApp({
   db,
   engine,

@@ -7,7 +7,8 @@ import { People } from './People.tsx';
 import { Presets } from './Presets.tsx';
 import { SetupPage } from './SetupPage.tsx';
 import { ForcedPassword, PasswordForm, Setup, SignIn } from './SignIn.tsx';
-import { Tvs } from './Tvs.tsx';
+import { Remote } from './Remote.tsx';
+import { Channels } from './Tvs.tsx';
 import { Ctx, Dialog, Field, Icon, useAction, useCommands, type IconName } from './ui.tsx';
 
 type Page = 'tvs' | 'games' | 'presets' | 'activity' | 'people' | 'setup';
@@ -76,12 +77,12 @@ function Shell({ me, onTablet, refresh }: { me: Me; onTablet: boolean; refresh: 
 
   if (!snapshot) return <main className="gate"><p role="status">Loading the TVs</p></main>;
 
-  const pages = PAGES.filter((p) => !p.needs || me.permissions.includes(p.needs));
+  const pages = PAGES.filter((p) => (!p.needs || me.permissions.includes(p.needs)) && (p.id !== 'games' || snapshot?.channels));
   const current = pages.some((p) => p.id === page) ? page : 'tvs';
   const signOut = () => api('POST', '/api/logout').finally(refresh);
   const content: Record<Page, ReactNode> = {
-    tvs: <Tvs view="tvs" />,
-    games: <Tvs view="games" />,
+    tvs: snapshot.channels ? <Channels view="tvs" /> : <Remote />,
+    games: <Channels view="games" />,
     presets: <Presets />,
     activity: <Activity />,
     people: <People />,

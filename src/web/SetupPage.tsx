@@ -1,36 +1,57 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import {
   BOX_LABEL,
+  FIXTURES,
   PLAN,
-  TILE,
+  tileSize,
   type Area,
   type BoxKind,
   type Brand,
   type Control,
+  type Fixture,
+  type FixtureKind,
   type ScreenInput,
   type ScreenView,
   type TabletRow,
 } from '../shared/types.ts';
 import { api } from './api.ts';
+import { FixtureShape } from './Tvs.tsx';
 import { Check, Dialog, Field, Icon, useAction, useApp } from './ui.tsx';
 
 type Spot = Pick<ScreenView, 'id' | 'areaId' | 'x' | 'y'>;
-interface Draft { areas: Area[]; screens: Spot[] }
+interface Draft { areas: Area[]; fixtures: Fixture[]; screens: Spot[] }
+type Target = { kind: 'screen' | 'area' | 'fixture'; id: string };
 
 const snap = (n: number) => Math.round(n * 2) / 2;
-const clamp = (n: number, max: number) => Math.max(0, Math.min(max, snap(n)));
+const clamp = (n: number, max: number, min = 0) => Math.max(min, Math.min(max, snap(n)));
 const pct = (n: number, of: number) => `${(n / of) * 100}%`;
+const box = (r: { x: number; y: number; w: number; h: number }) => ({ left: pct(r.x, PLAN.w), top: pct(r.y, PLAN.h), width: pct(r.w, PLAN.w), height: pct(r.h, PLAN.h) });
+const tempId = (prefix: string) => `${prefix}_${crypto.getRandomValues(new Uint32Array(2)).join('')}`;
+/** TVs added while someone is editing still need a spot. */
+const withAll = (draft: Draft, screens: ScreenView[]): Draft => ({
+  ...draft,
+  screens: screens.map((s) => draft.screens.find((d) => d.id === s.id) ?? { id: s.id, areaId: s.areaId, x: s.x, y: s.y }),
+});
 
 export function SetupPage() {
-  const { snapshot } = useApp();
+  const { snapshot, notify } = useApp();
   const [draft, setDraft] = useState<Draft | null>(null);
+  const [picked, setPicked] = useState<Target | null>(null);
   const [editing, setEditing] = useState<ScreenView | 'new' | null>(null);
   const { busy, note, run } = useAction();
   const current = editing === 'new' ? null : snapshot.screens.find((s) => s.id === editing?.id) ?? null;
-  const start = () => setDraft({
-    areas: snapshot.areas.map((a) => ({ ...a })),
-    screens: snapshot.screens.map(({ id, areaId, x, y }) => ({ id, areaId, x, y })),
-  });
+  const start = () => {
+    setPicked(null);
+    setDraft({
+      areas: snapshot.areas.map((a) => ({ ...a })),
+      fixtures: snapshot.fixtures.map((f) => ({ ...f })),
+      screens: snapshot.screens.map(({ id, areaId, x, y }) => ({ id, areaId, x, y })),
+    });
+  };
+  const clear = () => {
+    if (!confirm('Remove every TV, room, drawing and preset, and start with an empty floor plan? This can\u2019t be undone. People and roles stay.')) return;
+    void run(() => api('POST', '/api/layout/clear').then(() => notify('The floor plan is empty. Draw your bar, then add the TVs.')));
+  };
   return (
     <div className="setup">
       <div className="page-head">
@@ -38,69 +59,124 @@ export function SetupPage() {
         {draft ? (
           <>
             <button type="button" onClick={() => setDraft(null)}>Cancel</button>
-            <button type="button" className="primary" disabled={busy} onClick={() => void run(() => api('PUT', '/api/layout', draft).then(() => setDraft(null)))}>Save layout</button>
+            <button type="button" className="primary" disabled={busy} onClick={() => void run(() => api('PUT', '/api/layout', withAll(draft, snapshot.screens)).then(() => { setDraft(null); notify('Saved the layout.'); }))}>Save layout</button>
           </>
         ) : (
           <>
-            <button type="button" onClick={start}>Move things around</button>
+            <button type="button" onClick={start}>Edit layout</button>
             <button type="button" className="primary" onClick={() => setEditing('new')}>Add a TV</button>
           </>
         )}
       </div>
       {note}
-      <p className="muted">{draft ? 'Drag TVs and rooms into place, or select one and use the arrow keys. Drag a room’s corner to resize it.' : 'Tap a TV to change its name, sources or how it’s controlled.'}</p>
-      <Editor draft={draft} setDraft={setDraft} onOpen={setEditing} />
-      {draft && <Areas draft={draft} setDraft={setDraft} />}
+      {draft
+        ? <Tools draft={draft} setDraft={setDraft} picked={picked} setPicked={setPicked} />
+        : <p className="muted">Tap a TV to change its name, inputs or how it’s controlled. Use “Edit layout” to draw the bar and move things.</p>}
+      <Editor draft={draft} setDraft={setDraft} picked={picked} setPicked={setPicked} onOpen={setEditing} />
+      {!draft && <button type="button" className="link start-over" disabled={busy} onClick={clear}>Start with an empty floor plan</button>}
       <Tablets />
       {editing && (editing === 'new' || current) && <ScreenForm screen={current} onClose={() => setEditing(null)} />}
     </div>
   );
 }
 
-function Editor({ draft, setDraft, onOpen }: { draft: Draft | null; setDraft: (d: Draft) => void; onOpen: (s: ScreenView) => void }) {
+interface EditProps {
+  setDraft: (d: Draft) => void;
+  picked: Target | null;
+  setPicked: (t: Target | null) => void;
+}
+
+/** What you can add, and settings for whatever is selected. */
+function Tools({ draft, setDraft, picked, setPicked }: EditProps & { draft: Draft }) {
+  const { snapshot } = useApp();
+  const addFixture = (kind: FixtureKind, from?: Fixture) => {
+    const { w, h, label } = from ?? { ...FIXTURES[kind], label: kind === 'text' ? 'Text' : '' };
+    const id = tempId('f');
+    const x = from ? clamp(from.x + 2, PLAN.w - w) : snap((PLAN.w - w) / 2);
+    const y = from ? clamp(from.y + 2, PLAN.h - h) : snap((PLAN.h - h) / 2);
+    setDraft({ ...draft, fixtures: [...draft.fixtures, { id, kind, label, x, y, w, h }] });
+    setPicked({ kind: 'fixture', id });
+  };
+  const addRoom = () => {
+    const id = tempId('a');
+    setDraft({ ...draft, areas: [...draft.areas, { id, name: 'New room', x: 35, y: 26, w: 30, h: 20 }] });
+    setPicked({ kind: 'area', id });
+  };
+  const fixture = picked?.kind === 'fixture' ? draft.fixtures.find((f) => f.id === picked.id) : undefined;
+  const area = picked?.kind === 'area' ? draft.areas.find((a) => a.id === picked.id) : undefined;
+  const screen = picked?.kind === 'screen' ? snapshot.screens.find((s) => s.id === picked.id) : undefined;
+  const setFixture = (patch: Partial<Fixture>) => setDraft({ ...draft, fixtures: draft.fixtures.map((f) => (f.id === fixture!.id ? { ...f, ...patch } : f)) });
+  const used = area && draft.screens.some((s) => s.areaId === area.id);
+  const roomOf = screen && draft.areas.find((a) => a.id === (draft.screens.find((s) => s.id === screen.id) ?? screen).areaId);
+  return (
+    <div className="tools">
+      <div className="add-row" role="group" aria-label="Add to the floor plan">
+        <button type="button" onClick={addRoom}>+ Room</button>
+        {(Object.keys(FIXTURES) as FixtureKind[]).map((k) => <button key={k} type="button" onClick={() => addFixture(k)}>+ {FIXTURES[k].label}</button>)}
+      </div>
+      <div className="selected-row">
+        {fixture ? (
+          <>
+            <input aria-label="Label" placeholder={`${FIXTURES[fixture.kind].label} label`} value={fixture.label} maxLength={40} onChange={(e) => setFixture({ label: e.target.value })} />
+            <button type="button" onClick={() => setFixture({ w: fixture.h, h: fixture.w, x: clamp(fixture.x, PLAN.w - fixture.h), y: clamp(fixture.y, PLAN.h - fixture.w) })}>Rotate</button>
+            <button type="button" onClick={() => addFixture(fixture.kind, fixture)}>Copy</button>
+            <button type="button" onClick={() => { setDraft({ ...draft, fixtures: draft.fixtures.filter((f) => f.id !== fixture.id) }); setPicked(null); }}>Remove</button>
+          </>
+        ) : area ? (
+          <>
+            <input aria-label="Room name" value={area.name} maxLength={40} onChange={(e) => setDraft({ ...draft, areas: draft.areas.map((a) => (a.id === area.id ? { ...a, name: e.target.value } : a)) })} />
+            <button type="button" disabled={used || draft.areas.length === 1} title={used ? 'Move its TVs out first' : undefined} onClick={() => { setDraft({ ...draft, areas: draft.areas.filter((a) => a.id !== area.id) }); setPicked(null); }}>Remove</button>
+          </>
+        ) : (
+          <p className="muted">{screen ? `${screen.name} is in ${roomOf?.name}. Drag it to where it hangs.` : 'Drag anything to move it. Select a room or drawing to rename, resize or remove it.'}</p>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function Editor({ draft, setDraft, picked, setPicked, onOpen }: EditProps & { draft: Draft | null; onOpen: (s: ScreenView) => void }) {
   const { snapshot } = useApp();
   const plan = useRef<HTMLDivElement>(null);
   const areas = draft?.areas ?? snapshot.areas;
 
-  type Target = { kind: 'screen' | 'area' | 'size'; id: string };
   const place = (from: Draft, t: Target, dx: number, dy: number) => {
-    if (t.kind === 'screen') {
-      const size = TILE[snapshot.screens.find((s) => s.id === t.id)!.kind];
-      setDraft({
-        ...from,
-        screens: from.screens.map((s) => {
-          if (s.id !== t.id) return s;
-          const x = clamp(s.x + dx, PLAN.w - size.w);
-          const y = clamp(s.y + dy, PLAN.h - size.h);
-          const cx = x + size.w / 2;
-          const cy = y + size.h / 2;
-          const over = from.areas.find((a) => cx >= a.x && cx <= a.x + a.w && cy >= a.y && cy <= a.y + a.h);
-          return { ...s, x, y, areaId: over?.id ?? s.areaId };
-        }),
-      });
-    } else {
-      setDraft({
-        ...from,
-        areas: from.areas.map((a) => {
-          if (a.id !== t.id) return a;
-          return t.kind === 'size'
-            ? { ...a, w: Math.max(8, clamp(a.w + dx, PLAN.w - a.x)), h: Math.max(8, clamp(a.h + dy, PLAN.h - a.y)) }
-            : { ...a, x: clamp(a.x + dx, PLAN.w - a.w), y: clamp(a.y + dy, PLAN.h - a.h) };
-        }),
-      });
-    }
+    const move = <T extends { id: string; x: number; y: number; w: number; h: number }>(r: T): T =>
+      r.id === t.id ? { ...r, x: clamp(r.x + dx, PLAN.w - r.w), y: clamp(r.y + dy, PLAN.h - r.h) } : r;
+    if (t.kind === 'area') return setDraft({ ...from, areas: from.areas.map(move) });
+    if (t.kind === 'fixture') return setDraft({ ...from, fixtures: from.fixtures.map(move) });
+    const size = tileSize(snapshot.screens.find((s) => s.id === t.id)!.kind, snapshot.channels);
+    setDraft({
+      ...from,
+      screens: from.screens.map((s) => {
+        if (s.id !== t.id) return s;
+        const x = clamp(s.x + dx, PLAN.w - size.w);
+        const y = clamp(s.y + dy, PLAN.h - size.h);
+        const cx = x + size.w / 2;
+        const cy = y + size.h / 2;
+        const over = from.areas.find((a) => cx >= a.x && cx <= a.x + a.w && cy >= a.y && cy <= a.y + a.h);
+        return { ...s, x, y, areaId: over?.id ?? s.areaId };
+      }),
+    });
   };
-  const drag = (t: Target) => ({
+  const resize = (from: Draft, t: Target, dx: number, dy: number) => {
+    const min = t.kind === 'area' ? 8 : 1;
+    const grow = <T extends { id: string; x: number; y: number; w: number; h: number }>(r: T): T =>
+      r.id === t.id ? { ...r, w: clamp(r.w + dx, PLAN.w - r.x, min), h: clamp(r.h + dy, PLAN.h - r.y, min) } : r;
+    setDraft(t.kind === 'area' ? { ...from, areas: from.areas.map(grow) } : { ...from, fixtures: from.fixtures.map(grow) });
+  };
+  const handlers = (t: Target, change: typeof place) => ({
     onPointerDown: (e: PointerEvent<HTMLElement>) => {
       if (!draft) return;
       e.stopPropagation();
+      setPicked(t);
       const el = e.currentTarget;
-      const box = plan.current!.getBoundingClientRect();
+      const rect = plan.current!.getBoundingClientRect();
       const { clientX, clientY } = e;
-      const from = draft;
+      const from = withAll(draft, snapshot.screens);
       el.setPointerCapture(e.pointerId);
       const move = (m: globalThis.PointerEvent) =>
-        place(from, t, ((m.clientX - clientX) / box.width) * PLAN.w, ((m.clientY - clientY) / box.height) * PLAN.h);
+        change(from, t, ((m.clientX - clientX) / rect.width) * PLAN.w, ((m.clientY - clientY) / rect.height) * PLAN.h);
       const end = () => {
         el.removeEventListener('pointermove', move);
         el.removeEventListener('pointerup', end);
@@ -114,32 +190,44 @@ function Editor({ draft, setDraft, onOpen }: { draft: Draft | null; setDraft: (d
       const step = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
       if (!draft || !step) return;
       e.preventDefault();
-      place(draft, t, step[0]!, step[1]!);
+      setPicked(t);
+      change(withAll(draft, snapshot.screens), t, step[0]!, step[1]!);
     },
+    onFocus: () => { if (draft) setPicked(t); },
   });
+  const isPicked = (t: Target) => draft !== null && picked?.kind === t.kind && picked.id === t.id;
+  const chosen = draft && (picked?.kind === 'area' ? draft.areas : picked?.kind === 'fixture' ? draft.fixtures : []).find((r) => r.id === picked?.id);
 
   return (
     <div className="plan-fit">
-      <div ref={plan} className={draft ? 'plan editing' : 'plan'}>
-        {areas.map((a) => (
-          <div key={a.id} className="area" style={{ left: pct(a.x, PLAN.w), top: pct(a.y, PLAN.h), width: pct(a.w, PLAN.w), height: pct(a.h, PLAN.h) }}>
-            {draft ? (
-              <>
-                <button type="button" className="area-grip" {...drag({ kind: 'area', id: a.id })}>{a.name}</button>
-                <button type="button" className="area-size" aria-label={`Resize ${a.name}`} {...drag({ kind: 'size', id: a.id })} />
-              </>
-            ) : <h2>{a.name}</h2>}
-          </div>
-        ))}
+      <div ref={plan} className={`plan${snapshot.channels ? '' : ' small'}${draft ? ' editing' : ''}`} onPointerDown={() => setPicked(null)}>
+        {areas.map((a) => {
+          const t: Target = { kind: 'area', id: a.id };
+          return (
+            <div key={a.id} className={isPicked(t) ? 'area picked' : 'area'} style={box(a)}>
+              {draft ? <button type="button" className="area-grip" {...handlers(t, place)}>{a.name}</button> : <h2>{a.name}</h2>}
+            </div>
+          );
+        })}
+        {!draft && snapshot.fixtures.map((f) => <FixtureShape key={f.id} f={f} />)}
+        {draft?.fixtures.map((f) => {
+          const t: Target = { kind: 'fixture', id: f.id };
+          return (
+            <button key={f.id} type="button" className={`fixture fixture-${f.kind}${isPicked(t) ? ' picked' : ''}`} style={box(f)} aria-label={f.label || FIXTURES[f.kind].label} {...handlers(t, place)}>
+              {f.label}
+            </button>
+          );
+        })}
         {snapshot.screens.map((s) => {
           const spot = draft?.screens.find((d) => d.id === s.id) ?? s;
+          const t: Target = { kind: 'screen', id: s.id };
           return (
             <button
               key={s.id}
               type="button"
-              className={`tile setup-tile ${s.kind}`}
-              style={{ left: pct(spot.x, PLAN.w), top: pct(spot.y, PLAN.h), width: pct(TILE[s.kind].w, PLAN.w), height: pct(TILE[s.kind].h, PLAN.h) }}
-              {...drag({ kind: 'screen', id: s.id })}
+              className={`tile setup-tile ${s.kind}${isPicked(t) ? ' picked' : ''}`}
+              style={box({ x: spot.x, y: spot.y, ...tileSize(s.kind, snapshot.channels) })}
+              {...handlers(t, place)}
               onClick={() => { if (!draft) onOpen(s); }}
             >
               <span className="tile-title">{s.name}</span>
@@ -147,26 +235,17 @@ function Editor({ draft, setDraft, onOpen }: { draft: Draft | null; setDraft: (d
             </button>
           );
         })}
+        {chosen && (
+          <button
+            type="button"
+            className="resize"
+            aria-label="Resize"
+            style={{ left: pct(chosen.x + chosen.w, PLAN.w), top: pct(chosen.y + chosen.h, PLAN.h) }}
+            {...handlers(picked!, resize)}
+          />
+        )}
       </div>
     </div>
-  );
-}
-
-function Areas({ draft, setDraft }: { draft: Draft; setDraft: (d: Draft) => void }) {
-  return (
-    <section className="areas-edit">
-      <h2>Rooms</h2>
-      {draft.areas.map((a) => {
-        const used = draft.screens.some((s) => s.areaId === a.id);
-        return (
-          <div key={a.id} className="row">
-            <input aria-label="Room name" value={a.name} maxLength={40} onChange={(e) => setDraft({ ...draft, areas: draft.areas.map((x) => (x.id === a.id ? { ...x, name: e.target.value } : x)) })} />
-            <button type="button" disabled={used} title={used ? 'Move its TVs out first' : undefined} onClick={() => setDraft({ ...draft, areas: draft.areas.filter((x) => x.id !== a.id) })}>Remove</button>
-          </div>
-        );
-      })}
-      <button type="button" onClick={() => setDraft({ ...draft, areas: [...draft.areas, { id: `a_${crypto.getRandomValues(new Uint32Array(2)).join('')}`, name: 'New room', x: 30, y: 25, w: 30, h: 20 }] })}>Add a room</button>
-    </section>
   );
 }
 
@@ -191,7 +270,7 @@ function ScreenForm({ screen, onClose }: { screen: ScreenView | null; onClose: (
 
   return (
     <Dialog wide title={screen ? `Set up ${screen.name}` : 'Add a TV'} onClose={onClose}>
-      <form onSubmit={(e) => { e.preventDefault(); void run(() => (screen ? api('PUT', `/api/screens/${screen.id}`, form) : api('POST', '/api/screens', form)).then(() => done(screen ? `Saved ${form.name}.` : `Added ${form.name} in the top left corner. Use “Move things around” to place it.`))); }}>
+      <form onSubmit={(e) => { e.preventDefault(); void run(() => (screen ? api('PUT', `/api/screens/${screen.id}`, form) : api('POST', '/api/screens', form)).then(() => done(screen ? `Saved ${form.name}.` : `Added ${form.name}. Use “Edit layout” to drag it to where it hangs.`))); }}>
         <div className="row">
           <Field label="Name"><input value={form.name} onChange={(e) => set({ name: e.target.value })} required maxLength={40} autoFocus /></Field>
           <Field label="Room">
@@ -215,20 +294,20 @@ function ScreenForm({ screen, onClose }: { screen: ScreenView | null; onClose: (
           {form.kind === 'group' && form.tvs.length < 16 && <button type="button" onClick={() => set({ tvs: [...form.tvs, { name: `TV ${form.tvs.length + 1}`, brand: 'LG', control: 'network' }] })}>Add a TV to the group</button>}
         </fieldset>
         <fieldset>
-          <legend>Sources</legend>
+          <legend>{snapshot.channels ? 'Sources' : 'Inputs'}</legend>
           {form.boxes.map((b, i) => (
             <div className="row" key={b.id ?? `new-${i}`}>
               <select aria-label="Source" value={b.kind} onChange={(e) => { const kind = e.target.value as BoxKind; setBox(i, { kind, control: ({ directv: 'network', everpass: 'cloud', roku: 'ir' } as const)[kind] }); }}>
                 {(Object.keys(BOX_LABEL) as BoxKind[]).map((k) => <option key={k} value={k}>{BOX_LABEL[k]}</option>)}
               </select>
               <select aria-label="Input" value={b.input} onChange={(e) => setBox(i, { input: Number(e.target.value) })}>{[1, 2, 3, 4, 5, 6, 7, 8].map((n) => <option key={n} value={n}>HDMI {n}</option>)}</select>
-              {b.kind === 'directv' ? (
+              {snapshot.channels && (b.kind === 'directv' ? (
                 <select aria-label="Source control" value={b.control} onChange={(e) => setBox(i, { control: e.target.value as Control })}><option value="network">{CONTROL_LABEL.network}</option><option value="ir">{CONTROL_LABEL.ir}</option></select>
-              ) : <span className="muted">{CONTROL_LABEL[b.control]}</span>}
+              ) : <span className="muted">{CONTROL_LABEL[b.control]}</span>)}
               <button type="button" className="icon-button" aria-label={`Remove ${BOX_LABEL[b.kind]}`} onClick={() => set({ boxes: form.boxes.filter((_, n) => n !== i) })}><Icon name="close" /></button>
             </div>
           ))}
-          {form.boxes.length < 8 && <button type="button" onClick={() => set({ boxes: [...form.boxes, { kind: 'directv', input: freeInput, control: 'network' }] })}>Add a source</button>}
+          {form.boxes.length < 8 && <button type="button" onClick={() => set({ boxes: [...form.boxes, { kind: 'directv', input: freeInput, control: 'network' }] })}>{snapshot.channels ? 'Add a source' : 'Add an input'}</button>}
         </fieldset>
         {screen && <Practice screen={screen} />}
         {note}

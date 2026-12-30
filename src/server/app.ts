@@ -7,6 +7,10 @@ import type { ServerResponse } from 'node:http';
 import { z } from 'zod';
 import {
   ALL_PERMISSIONS,
+  FIXTURES,
+  tileSize,
+  type ScreenKind,
+  type FixtureKind,
   PLAN,
   type LogRow,
   type Permission,
@@ -588,11 +592,39 @@ export async function buildApp(options: AppOptions) {
 
   // ---- Floor plan and devices ----
 
+  /** The first open spot in a room, so a new TV doesn't land on top of another one. */
+  const openSpot = (areaId: string, kind: ScreenKind) => {
+    const room = db.prepare('SELECT x, y, w, h FROM areas WHERE id = ?').get(areaId) as { x: number; y: number; w: number; h: number };
+    const others = db.prepare('SELECT x, y, kind FROM screens').all() as { x: number; y: number; kind: ScreenKind }[];
+    const size = tileSize(kind, engine.channels);
+    for (let y = room.y + 5; y + size.h <= room.y + room.h; y += 1) {
+      for (let x = room.x + 2; x + size.w <= room.x + room.w; x += 1) {
+        const hit = others.some((o) => {
+          const s = tileSize(o.kind, engine.channels);
+          return x < o.x + s.w + 1 && o.x < x + size.w + 1 && y < o.y + s.h + 1 && o.y < y + size.h + 1;
+        });
+        if (!hit) return { x, y };
+      }
+    }
+    return { x: Math.min(room.x, PLAN.w - size.w), y: Math.min(room.y, PLAN.h - size.h) };
+  };
   const needArea = (areaId: string) => {
     if (!db.prepare('SELECT 1 FROM areas WHERE id = ?').get(areaId)) {
       throw new UserError(400, 'invalid', 'Pick an area for this TV.');
     }
   };
+
+  /** Throws away the practice bar so the real one can be drawn. People and roles stay. */
+  app.post('/api/layout/clear', async (req) => {
+    const actor = ready(req, 'layout.edit');
+    tx(db, () => {
+      db.exec('DELETE FROM presets; DELETE FROM fixtures; DELETE FROM screens; DELETE FROM areas;');
+      db.prepare('INSERT INTO areas VALUES (?, ?, 0, 0, ?, ?)').run(newId('a'), 'Main bar', PLAN.w, PLAN.h);
+    });
+    writeLog(db, actor, 'Cleared the floor plan and all TVs');
+    engine.reload();
+    return { ok: true };
+  });
 
   app.put('/api/layout', async (req) => {
     const actor = ready(req, 'layout.edit');
@@ -603,6 +635,18 @@ export async function buildApp(options: AppOptions) {
           .min(1, 'Keep at least one area.')
           .max(50),
         screens: z.array(z.object({ id, areaId: id, x: coord, y: coord })).max(200),
+        /** Left out: the drawing stays as it is. */
+        fixtures: z
+          .array(
+            z.object({
+              id,
+              kind: z.enum(Object.keys(FIXTURES) as [FixtureKind, ...FixtureKind[]]),
+              label: z.string().trim().max(40, 'Keep labels under 40 characters.'),
+              x: coord, y: coord, w: z.number().min(1).max(PLAN.w), h: z.number().min(1).max(PLAN.h),
+            }),
+          )
+          .max(300)
+          .optional(),
       }),
       req.body,
     );
@@ -618,6 +662,11 @@ export async function buildApp(options: AppOptions) {
       for (const a of body.areas) upsert.run(a.id, a.name, a.x, a.y, a.w, a.h);
       const move = db.prepare('UPDATE screens SET area_id = ?, x = ?, y = ? WHERE id = ?');
       for (const s of body.screens) move.run(s.areaId, s.x, s.y, s.id);
+      if (body.fixtures) {
+        db.exec('DELETE FROM fixtures');
+        const draw = db.prepare('INSERT INTO fixtures VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
+        body.fixtures.forEach((f, i) => draw.run(f.id, f.kind, f.label, f.x, f.y, f.w, f.h, i));
+      }
       for (const row of db.prepare('SELECT id, name FROM areas').all() as { id: string; name: string }[]) {
         if (areaIds.has(row.id)) continue;
         if (db.prepare('SELECT 1 FROM screens WHERE area_id = ?').get(row.id)) {
@@ -639,7 +688,8 @@ export async function buildApp(options: AppOptions) {
     }
     tx(db, () => {
       if (isNew) {
-        db.prepare('INSERT INTO screens VALUES (?, ?, ?, ?, ?, ?, ?)').run(screenId, body.name, body.areaId, 1, 1, body.kind, body.houseAudio ? 1 : 0);
+        const spot = openSpot(body.areaId, body.kind);
+        db.prepare('INSERT INTO screens VALUES (?, ?, ?, ?, ?, ?, ?)').run(screenId, body.name, body.areaId, spot.x, spot.y, body.kind, body.houseAudio ? 1 : 0);
       } else {
         db.prepare('UPDATE screens SET name = ?, area_id = ?, kind = ?, house_audio = ? WHERE id = ?').run(
           body.name, body.areaId, body.kind, body.houseAudio ? 1 : 0, screenId,

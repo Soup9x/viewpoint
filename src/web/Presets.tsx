@@ -63,7 +63,7 @@ function PresetForm({ preset, onClose }: { preset: Preset | null; onClose: () =>
         {preset && <Check label="Replace it with what the TVs show right now" checked={recapture} onChange={setRecapture} />}
         {recapture && (
           <>
-            <p className="muted">Saves whether each TV is on, its source and its DIRECTV channel. EverPass events end, so only the EverPass source is saved.</p>
+            <p className="muted">{snapshot.channels ? 'Saves whether each TV is on, its source and its DIRECTV channel. EverPass events end, so only the EverPass source is saved.' : 'Saves whether each TV is on, and its input.'}</p>
             {snapshot.areas.map((a) => (
               <fieldset key={a.id}>
                 <legend>{a.name}</legend>

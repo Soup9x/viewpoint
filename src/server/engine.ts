@@ -5,6 +5,7 @@ import type {
   Brand,
   Change,
   Control,
+  Fixture,
   Preset,
   PresetItem,
   ScreenKind,
@@ -76,14 +77,18 @@ interface Plan {
 
 export class Engine {
   readonly sim: Simulator;
+  /** Off: power and inputs only, and no box is ever contacted. */
+  readonly channels: boolean;
   private db: Db;
   private screens = new Map<string, Screen>();
   private areas: Area[] = [];
+  private fixtures: Fixture[] = [];
   private batches = new Map<string, Batch>();
   private listeners = new Set<() => void>();
 
-  constructor(db: Db, sim: Simulator) {
+  constructor(db: Db, sim: Simulator, { channels = false } = {}) {
     this.db = db;
+    this.channels = channels;
     this.sim = sim;
     this.reload();
   }
@@ -103,6 +108,7 @@ export class Engine {
     const all = (sql: string) => this.db.prepare(sql).all() as Row[];
     const old = this.screens;
     this.areas = all('SELECT * FROM areas ORDER BY y, x') as unknown as Area[];
+    this.fixtures = all('SELECT id, kind, label, x, y, w, h FROM fixtures ORDER BY sort') as unknown as Fixture[];
     const tvs = all('SELECT * FROM tvs ORDER BY sort');
     const boxes = all('SELECT * FROM boxes ORDER BY sort');
     this.screens = new Map(
@@ -213,7 +219,7 @@ export class Engine {
         control: b.control,
         online: b.online,
         sure: b.control !== 'ir',
-        playing: describe(catalog, b.contentId),
+        playing: this.channels ? describe(catalog, b.contentId) : null,
       })),
       activeBoxId: this.activeBox(s)?.id ?? null,
       inputSure: s.tvs.every((t) => t.control !== 'ir'),
@@ -225,11 +231,13 @@ export class Engine {
     return {
       siteName: getSetting(this.db, 'siteName') ?? 'Viewpoint',
       simulated: true,
+      channels: this.channels,
       now,
       areas: this.areas,
+      fixtures: this.fixtures,
       screens,
       presets: this.presets(),
-      catalog,
+      catalog: this.channels ? catalog : { channels: [], events: [] },
       undo: batch && now - batch.at < UNDO_WINDOW ? { batchId: batch.id, label: batch.label } : null,
     };
   }
@@ -249,7 +257,7 @@ export class Engine {
       const screen = this.screens.get(id);
       if (!screen) return [];
       const item = this.capture(screen);
-      return [{ ...item, contentId: item.contentId?.startsWith('ch:') ? item.contentId : null }];
+      return [{ ...item, contentId: this.channels && item.contentId?.startsWith('ch:') ? item.contentId : null }];
     });
   }
 
@@ -272,6 +280,7 @@ export class Engine {
     }
     const contentId = change.contentId ?? null;
     if (contentId) {
+      if (!this.channels) return no('channel control is turned off');
       box ??= screen.boxes.find((b) => contentFits(contentId, b.kind)) ?? null;
       if (!box || !contentFits(contentId, box.kind)) return no("it doesn't have the right box");
       const playing = describe(catalogAt(Date.now()), contentId);
@@ -367,7 +376,7 @@ export class Engine {
       const power = screen.tvs.map((tv) => ({ tv, on: item.on.includes(tv.id) })).filter((p) => p.on !== p.tv.power);
       const box = screen.boxes.find((b) => b.id === item.boxId) ?? null;
       const on = item.on.length > 0;
-      const live = item.contentId ? describe(catalogAt(Date.now()), item.contentId) : null;
+      const live = this.channels && item.contentId ? describe(catalogAt(Date.now()), item.contentId) : null;
       const contentId = box && live && !live.ended ? item.contentId : null;
       const picture = on && box ? { box, contentId } : { box: null, contentId: null };
       if (!power.length && !picture.box) continue;
@@ -496,7 +505,7 @@ export class Engine {
         const version = screen.version;
         const before = JSON.stringify(this.pollState(screen));
         const seen = await Promise.all(
-          [...screen.tvs, ...screen.boxes].map(async (device) => {
+          [...screen.tvs, ...(this.channels ? screen.boxes : [])].map(async (device) => {
             try {
               return { device, online: true, state: await device.driver.read() };
             } catch {

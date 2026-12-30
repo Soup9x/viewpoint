@@ -2,11 +2,12 @@ import { useMemo, useState, useSyncExternalStore, type CSSProperties } from 'rea
 import {
   BOX_LABEL,
   PLAN,
-  TILE,
+  tileSize,
   type Area,
   type BoxKind,
   type Catalog,
   type Change,
+  type Fixture,
   type ScreenView,
 } from '../shared/types.ts';
 import { clock, Icon, SourceTag, useApp } from './ui.tsx';
@@ -20,7 +21,7 @@ interface Pick {
 }
 
 const phoneQuery = matchMedia('(max-width: 719px)');
-const usePhone = () =>
+export const usePhone = () =>
   useSyncExternalStore(
     (fn) => {
       phoneQuery.addEventListener('change', fn);
@@ -29,9 +30,9 @@ const usePhone = () =>
     () => phoneQuery.matches,
   );
 
-const isOn = (s: ScreenView) => s.tvs.some((t) => t.power);
+export const isOn = (s: ScreenView) => s.tvs.some((t) => t.power);
 const activeBox = (s: ScreenView) => s.boxes.find((b) => b.id === s.activeBoxId) ?? null;
-const isGuess = (s: ScreenView) => !s.inputSure || activeBox(s)?.sure === false;
+export const isGuess = (s: ScreenView) => !s.inputSure || activeBox(s)?.sure === false;
 
 function optionFor(pick: Pick, s: ScreenView) {
   return pick.options.find((o) => s.boxes.some((b) => b.kind === o.kind)) ?? null;
@@ -79,7 +80,15 @@ function describe(s: ScreenView) {
   return { title: box.playing?.title ?? `Pick an ${BOX_LABEL[box.kind]} event`, detail: box.playing?.detail ?? '', alert };
 }
 
-export function Tvs({ view }: { view: 'tvs' | 'games' }) {
+/** With inputs only, Viewpoint knows which box a TV shows but not what's playing on it. */
+function describeInput(s: ScreenView) {
+  const box = activeBox(s);
+  if (!isOn(s)) return { title: 'Off', detail: '', alert: s.error };
+  if (!box) return { title: 'Another input', detail: '', alert: s.error };
+  return { title: BOX_LABEL[box.kind], detail: `HDMI ${box.input}`, alert: s.error };
+}
+
+export function Channels({ view }: { view: 'tvs' | 'games' }) {
   const { snapshot, command } = useApp();
   const phone = usePhone();
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -117,7 +126,13 @@ export function Tvs({ view }: { view: 'tvs' | 'games' }) {
     if (await command('/api/apply', { changes }, `${pick.title} is going on ${where}.`)) arm(null);
   };
 
-  const tiles = { pick, targets, selectedId, onTap: tap, onArea: tapArea };
+  const tiles: TileProps = {
+    isActive: (s) => (pick ? targets.has(s.id) && !blocked(pick, s) : selectedId === s.id),
+    reason: (s) => pick && blocked(pick, s),
+    pickArea: pick ? () => true : null,
+    onTap: tap,
+    onArea: tapArea,
+  };
   const showList = !phone || view === 'games';
 
   return (
@@ -150,20 +165,23 @@ export function Tvs({ view }: { view: 'tvs' | 'games' }) {
   );
 }
 
-interface TileProps {
-  pick: Pick | null;
-  targets: ReadonlySet<string>;
-  selectedId: string | null;
+export interface TileProps {
+  isActive: (s: ScreenView) => boolean;
+  /** Why this TV can't be picked right now, if it can't. */
+  reason: (s: ScreenView) => string | null;
+  /** Which room names work as buttons. Null when none do. */
+  pickArea: ((a: Area) => boolean) | null;
   onTap: (s: ScreenView) => void;
   onArea: (a: Area) => void;
 }
 
 function Tile({ screen: s, style, ...p }: TileProps & { screen: ScreenView; style?: CSSProperties }) {
-  const { title, detail, alert } = describe(s);
+  const { snapshot } = useApp();
+  const { title, detail, alert } = snapshot.channels ? describe(s) : describeInput(s);
   const box = activeBox(s);
   const on = isOn(s);
-  const reason = p.pick && blocked(p.pick, s);
-  const active = p.pick ? p.targets.has(s.id) && !reason : p.selectedId === s.id;
+  const reason = p.reason(s);
+  const active = p.isActive(s);
   const classes = ['tile', on ? 'on' : 'off', s.kind, active && 'active', reason && 'blocked', alert && 'alert', s.busy && 'busy'];
   const onCount = s.tvs.filter((t) => t.power).length;
   return (
@@ -179,8 +197,11 @@ function Tile({ screen: s, style, ...p }: TileProps & { screen: ScreenView; styl
         <span className="tile-name">{s.name}</span>
         {active && <Icon name="check" size={16} />}
       </span>
-      <span className="tile-title">{title}</span>
-      {on && box && !reason && !s.busy && !alert && (
+      <span className={snapshot.channels || !box || !on ? 'tile-title' : `tile-title tile-input source-${box.kind}`}>
+        {!snapshot.channels && on && box && <Icon name={box.kind} size={18} />}
+        {title}
+      </span>
+      {snapshot.channels && on && box && !reason && !s.busy && !alert && (
         <span className="tile-foot">
           <span className={`tile-source source-${box.kind}`}><Icon name={box.kind} size={14} />{BOX_LABEL[box.kind]}</span>
         </span>
@@ -201,22 +222,29 @@ function Tile({ screen: s, style, ...p }: TileProps & { screen: ScreenView; styl
 
 const pct = (n: number, of: number) => `${(n / of) * 100}%`;
 
-function Plan(p: TileProps) {
+export const FixtureShape = ({ f }: { f: Fixture }) => (
+  <span className={`fixture fixture-${f.kind}`} style={{ left: pct(f.x, PLAN.w), top: pct(f.y, PLAN.h), width: pct(f.w, PLAN.w), height: pct(f.h, PLAN.h) }}>
+    {f.label}
+  </span>
+);
+
+export function Plan(p: TileProps) {
   const { snapshot } = useApp();
   return (
     <div className="plan-fit">
-      <div className={p.pick ? 'plan picking' : 'plan'}>
+      <div className={snapshot.channels ? 'plan' : 'plan small'}>
         {snapshot.areas.map((a) => (
           <div key={a.id} className="area" style={{ left: pct(a.x, PLAN.w), top: pct(a.y, PLAN.h), width: pct(a.w, PLAN.w), height: pct(a.h, PLAN.h) }}>
-            {p.pick ? <button type="button" onClick={() => p.onArea(a)}>{a.name}: all</button> : <h2>{a.name}</h2>}
+            {p.pickArea?.(a) ? <button type="button" onClick={() => p.onArea(a)}>{a.name}: all</button> : <h2>{a.name}</h2>}
           </div>
         ))}
+        {snapshot.fixtures.map((f) => <FixtureShape key={f.id} f={f} />)}
         {snapshot.screens.map((s) => (
           <Tile
             key={s.id}
             screen={s}
             {...p}
-            style={{ left: pct(s.x, PLAN.w), top: pct(s.y, PLAN.h), width: pct(TILE[s.kind].w, PLAN.w), height: pct(TILE[s.kind].h, PLAN.h) }}
+            style={{ left: pct(s.x, PLAN.w), top: pct(s.y, PLAN.h), width: pct(tileSize(s.kind, snapshot.channels).w, PLAN.w), height: pct(tileSize(s.kind, snapshot.channels).h, PLAN.h) }}
           />
         ))}
       </div>
@@ -224,7 +252,7 @@ function Plan(p: TileProps) {
   );
 }
 
-function List(p: TileProps) {
+export function List(p: TileProps) {
   const { snapshot } = useApp();
   return (
     <div className="tv-list">
@@ -235,7 +263,7 @@ function List(p: TileProps) {
           <section key={a.id}>
             <div className="list-head">
               <h2>{a.name}</h2>
-              {p.pick && <button type="button" onClick={() => p.onArea(a)}>All in {a.name}</button>}
+              {p.pickArea?.(a) && <button type="button" onClick={() => p.onArea(a)}>All in {a.name}</button>}
             </div>
             <div className="list-tiles">{screens.map((s) => <Tile key={s.id} screen={s} {...p} />)}</div>
           </section>
@@ -245,7 +273,7 @@ function List(p: TileProps) {
   );
 }
 
-function PresetStrip() {
+export function PresetStrip() {
   const { me, snapshot, command } = useApp();
   if (!me.permissions.includes('presets.use') || !snapshot.presets.length) return null;
   return (

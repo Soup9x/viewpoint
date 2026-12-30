@@ -1,7 +1,7 @@
 /** Types and rules shared by the server and the web app. */
 
 export const PERMISSIONS = {
-  'screens.change': 'Change channel or source',
+  'screens.change': 'Change what TVs show',
   'screens.power': 'Turn TVs on and off',
   'group.control': 'Control the shared TV group',
   'presets.use': 'Use presets',
@@ -31,7 +31,33 @@ export type Brand = 'LG' | 'Samsung' | 'Hisense' | 'Other';
 
 /** Size of the floor plan in plan units. Tiles and rooms are placed in these units. */
 export const PLAN = { w: 100, h: 72 } as const;
-export const TILE = { single: { w: 13, h: 14.5 }, group: { w: 27.5, h: 14.5 } } as const;
+const TILES = {
+  /** Room for a program title and its channel. */
+  full: { single: { w: 13, h: 14.5 }, group: { w: 27.5, h: 14.5 } },
+  /** Power and input only, so more of the drawn bar stays visible. */
+  small: { single: { w: 11.5, h: 10.5 }, group: { w: 26, h: 10.5 } },
+} as const;
+export const tileSize = (kind: ScreenKind, channels: boolean) => TILES[channels ? 'full' : 'small'][kind];
+
+/** Things drawn on the floor plan so people recognize the room. They don't do anything. */
+export const FIXTURES = {
+  bar: { label: 'Bar counter', w: 24, h: 4 },
+  table: { label: 'Table', w: 6, h: 5 },
+  round: { label: 'Round table', w: 5, h: 5 },
+  wall: { label: 'Wall', w: 16, h: 1 },
+  door: { label: 'Door', w: 5, h: 1 },
+  text: { label: 'Text', w: 12, h: 3 },
+} as const;
+export type FixtureKind = keyof typeof FIXTURES;
+export interface Fixture {
+  id: string;
+  kind: FixtureKind;
+  label: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
 
 export interface Area {
   id: string;
@@ -141,8 +167,11 @@ export interface UndoInfo {
 export interface Snapshot {
   siteName: string;
   simulated: boolean;
+  /** Channel and event picking. Off at launch, when Viewpoint only talks to the TVs. */
+  channels: boolean;
   now: number;
   areas: Area[];
+  fixtures: Fixture[];
   screens: ScreenView[];
   presets: Preset[];
   catalog: Catalog;
