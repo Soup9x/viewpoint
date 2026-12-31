@@ -48,15 +48,13 @@ as_root() {
   command -v sudo >/dev/null || die 'this needs administrator rights. Run it again as root.'
   sudo "$@"
 }
-start_docker() {
-  if [ -d /run/systemd/system ]; then as_root systemctl enable --now docker; else as_root service docker start; fi
-}
+start_docker() { as_root systemctl enable --now docker; }
 if ! command -v docker >/dev/null; then
   [ -z "$uninstall" ] || die 'Docker is not installed on this machine, so there is nothing to remove.'
   command -v apt-get >/dev/null || die 'Docker is missing, and this script can only add it on Ubuntu or Debian. Install it from https://docs.docker.com/engine/install/ and run this again.'
   say "Docker is missing, so it's being installed from this system's own packages. You may be asked for your password."
-  as_root apt-get update -q
-  as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y -q docker.io || die 'Docker could not be installed. See the messages above.'
+  as_root apt-get update -qq || true
+  as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq docker.io >/dev/null || die 'Docker could not be installed. See the messages above.'
   start_docker || true
 fi
 
