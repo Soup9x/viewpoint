@@ -28,7 +28,7 @@ export function TrustedAddressCard() {
   const [data, setData] = useState<TrustedAddress | null>(null);
   const [open, setOpen] = useState(false);
   const { busy, note, run } = useAction();
-  const load = useCallback(() => api<TrustedAddress>('GET', '/api/trusted-address').then(setData), []);
+  const load = useCallback(() => api<TrustedAddress | null>('GET', '/api/trusted-address').then(setData), []);
   // Copies that don't encrypt for themselves, such as the demo, have nothing to set up here.
   useEffect(() => { load().catch(() => {}); }, [load]);
 

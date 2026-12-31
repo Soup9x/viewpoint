@@ -16,6 +16,7 @@ import { DEMO_PASSWORD, seedDemo } from '../src/server/seed.ts';
 import { buildingAddress, loadCertificates } from '../src/server/tls.ts';
 import { Trusted, publicName, type TrustedOptions } from '../src/server/trusted.ts';
 import type { TrustedAddress } from '../src/shared/types.ts';
+import { start } from './helpers.ts';
 
 const NAME = 'viewpoint.bar.example.com';
 const TOKEN = 'made-up-cloudflare-token';
@@ -270,6 +271,14 @@ test('a damaged file or a disk that is full never takes Viewpoint down', async (
 test('the address to point the name at is one other devices can reach', () => {
   expect(buildingAddress(['', 'barserver', '127.0.0.1', '169.254.3.4', '8.8.8.8', '192.168.1.20', '10.0.0.5'])).toBe('192.168.1.20');
   expect(buildingAddress(['barserver'])).toBeUndefined();
+});
+
+test('without its own certificates, such as in the demo, there is nothing to set up and no error', async () => {
+  const t = await start();
+  const admin = await t.as('admin');
+  expect(await admin.call('GET', '/api/trusted-address')).toEqual({ status: 200, body: null });
+  expect((await admin.call('POST', '/api/trusted-address', { name: NAME, method: 'manual' })).status).toBe(404);
+  expect((await (await t.as('manager')).call('GET', '/api/trusted-address')).status).toBe(403);
 });
 
 test('only names a public authority could vouch for are accepted', () => {

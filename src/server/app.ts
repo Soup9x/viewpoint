@@ -432,15 +432,23 @@ export async function buildApp(options: AppOptions) {
 
   // ---- A real name with a certificate every device trusts ----
 
-  const addressAdmin = (req: FastifyRequest) => {
+  const certificateAdmin = (req: FastifyRequest) => {
     const actor = ready(req);
     adminOnly(actor);
     withPassword(actor);
+    return actor;
+  };
+  const addressAdmin = (req: FastifyRequest) => {
+    const actor = certificateAdmin(req);
     if (!trusted) throw new UserError(404, 'not_found', "This copy of Viewpoint doesn't look after its own certificates.");
     return { actor, trusted };
   };
 
-  app.get('/api/trusted-address', async (req) => addressAdmin(req).trusted.view());
+  /** Null in the demo and behind a reverse proxy, where there is nothing to set up. */
+  app.get('/api/trusted-address', async (req, reply) => {
+    certificateAdmin(req);
+    return reply.type('application/json').send(JSON.stringify(trusted?.view() ?? null));
+  });
 
   app.post('/api/trusted-address', async (req) => {
     const { actor, trusted } = addressAdmin(req);
