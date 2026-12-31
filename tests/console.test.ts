@@ -100,12 +100,10 @@ test('the log says when a TV drops off and comes back, once each', async () => {
 });
 
 test('a crash inside a request shows up in the console, and the person only sees a plain message', async () => {
-  const quiet = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
   const t = await start();
   const admin = await t.as('admin');
   vi.spyOn(t.engine, 'snapshot').mockImplementationOnce(() => { throw new Error('boom password=hunter22'); });
   const res = await admin.call('GET', '/api/state');
-  quiet.mockRestore();
   expect(res.status).toBe(500);
   expect(JSON.stringify(res.body)).not.toContain('boom');
   const [problem] = (await admin.call('GET', '/api/console/problems')).body as Problem[];
@@ -167,6 +165,40 @@ test('a problem that keeps repeating does not bury the rest', () => {
   vi.useRealTimers();
   expect(log.list()).toHaveLength(2);
   expect(log.problems(0)).toMatchObject([{ message: 'Same thing', count: 2 }]);
+});
+
+test("Docker's log gets the same lines as the console, with secrets taken out", () => {
+  const real = { error: console.error, warn: console.warn };
+  const lines: string[] = [];
+  const spies = [process.stdout, process.stderr].map((s) => vi.spyOn(s, 'write').mockImplementation((text) => lines.push(String(text)) > 0));
+  const log = new ServerLog();
+  try {
+    log.capture();
+    log.add('info', 'Hello');
+    console.error(new Error('broke with password=hunter22'));
+  } finally {
+    for (const s of spies) s.mockRestore();
+    Object.assign(console, real);
+    process.removeAllListeners('uncaughtExceptionMonitor');
+  }
+  expect(lines).toHaveLength(2);
+  expect(lines[0]).toMatch(/^\d{4}-\d\d-\d\dT\S+Z INFO    Hello\n$/);
+  expect(lines[1]).toContain('ERROR   broke with password=[hidden]\n    Error: broke');
+  expect(lines.join('')).not.toContain('hunter22');
+  expect(log.list()).toHaveLength(2);
+});
+
+test('the server log keeps the reason a TV did not answer', async () => {
+  const warn = vi.spyOn(console, 'warn').mockReturnValue();
+  const t = await start();
+  const admin = await t.as('admin');
+  const tv = (await admin.screen('bar-1')).tvs[0]!;
+  await admin.call('POST', `/api/simulate/${tv.id}`, { action: 'offline' });
+  await admin.apply([{ screenId: 'bar-1', power: false }]);
+  await t.engine.idle();
+  const calls = [...warn.mock.calls];
+  warn.mockRestore();
+  expect(calls).toEqual([['Bar 1: No answer from Bar 1', expect.any(Error)]]);
 });
 
 test('checking for updates compares this copy with GitHub, only when asked', async () => {
