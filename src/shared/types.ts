@@ -102,6 +102,13 @@ export interface Fixture {
   h: number;
 }
 
+/** Fetched from /api/plan-picture/:id. It has the plan's own shape, so it lines up with the TVs at any size. */
+export interface PlanPicture {
+  id: string;
+  /** False: only a guide to draw over in Setup. */
+  shown: boolean;
+}
+
 export interface Area {
   id: string;
   name: string;
@@ -218,6 +225,8 @@ export interface Snapshot {
   now: number;
   areas: Area[];
   fixtures: Fixture[];
+  /** A picture of the real floor plan, behind everything else. Only people who can edit the layout get a hidden one. */
+  picture: PlanPicture | null;
   screens: ScreenView[];
   presets: Preset[];
   catalog: Catalog;

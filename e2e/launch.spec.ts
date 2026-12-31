@@ -119,6 +119,8 @@ test('draw the bar, and everyone sees it', async ({ page }, info) => {
   await page.goto('/#setup');
   await page.getByRole('button', { name: 'Edit layout' }).click();
   await page.getByRole('button', { name: '+ Round table' }).click();
+  const plan = (await page.locator('.plan').boundingBox())!;
+  await page.mouse.click(plan.x + plan.width / 2, plan.y + plan.height / 2);
   await page.getByLabel('Label').fill('VIP');
   const shape = page.locator('.fixture', { hasText: 'VIP' });
   const from = (await shape.boundingBox())!;

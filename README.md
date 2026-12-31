@@ -10,7 +10,7 @@ See your whole bar from above, tap a TV, and turn it on or off or switch its inp
 
 ## What it does
 
-- **Shows your bar from above.** Draw the rooms, bar counter, tables and doors, then put each TV where it really hangs.
+- **Shows your building from above.** Use a photo of your floor plan or draw the rooms yourself, then put each TV where it really hangs.
 - **Controls one TV or all of them.** Tap a few TVs, a room name or **Select all**, then pick power or an input. **Undo** takes back your last change.
 - **Turns the sound up and down.** Set the volume, mute, or pause the music for each set of speakers.
 - **Saves your favorites.** Presets set many TVs in one tap, such as opening or closing.
@@ -47,7 +47,14 @@ Your browser warns you the first time you open the address. That's expected, bec
 
 **4. Add your people.** Give each person a role and a temporary password. They choose their own the first time they sign in.
 
-**5. Draw your bar.** Open **Setup** and choose **Start with an empty floor plan** to clear the made-up bar. Then use **Edit layout** and **Add a TV**.
+**5. Add your floor plan.** Open **Setup** and choose **Start with an empty floor plan** to clear the made-up bar. Then pick either way, or both:
+
+- **Use a picture:** choose a photo of a paper plan, a fire exit map or a screenshot, and drag the corners to crop it. For a PDF, take a screenshot of it first. The picture is stored only on your own server.
+- **Draw it:** choose **+ Room** and drag from corner to corner, then name it. Walls, doors, tables and the bar counter work the same way. **Undo last edit** takes back a mistake.
+
+Draw a room over each part of the picture where you want to control the TVs together or limit who can change them. Then choose **+ TV** and drag each TV to where it hangs. Nothing you draw changes for staff until you choose **Save layout**. New TVs are the exception: they're added right away. Turn off **Staff see the picture too** to use the picture only as a guide to draw over.
+
+<img src="docs/images/floor-plan-picture.png" width="560" alt="Cropping a made-up floor plan picture by dragging its corners">
 
 **6. Connect your TVs.** See [Connect your real TVs](#connect-your-real-tvs).
 
