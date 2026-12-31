@@ -450,3 +450,22 @@ span.fixture { pointer-events: none; }
   .plan.small:not(.editing) { aspect-ratio: 100 / 60; }
   html:has(.dock:not(.empty)) { scroll-padding-bottom: 190px; }
 }
+
+/* Presets with sound, and schedules */
+.preset-sound { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; padding-left: 34px; }
+.schedule { flex-wrap: wrap; }
+.schedule > div { flex-basis: 220px; }
+.days { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
+.days button { padding: 0; }
+.days [aria-pressed='true'] { border-color: var(--orange); box-shadow: 0 0 0 1px var(--orange); }
+.days [aria-pressed='false'] { color: var(--muted); }
+.day-row { display: grid; grid-template-columns: 1fr 140px; align-items: center; gap: 12px; }
+.section-head { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 12px; }
+.section-head h2 { margin-right: auto; }
+/* Upright tablets: all the page links fit on one line, and scroll if they ever don't. */
+.topnav a { white-space: nowrap; }
+@media (min-width: 720px) and (max-width: 1023px) and (min-height: 501px) {
+  .brand span { display: none; }
+  .topnav { min-width: 0; overflow-x: auto; scrollbar-width: none; }
+  .who { flex: none; white-space: nowrap; }
+}

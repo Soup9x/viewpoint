@@ -80,7 +80,7 @@ export function seedSite(db: Db) {
       ['Family dinner', everyone.filter((id) => id.startsWith('dining')).map((id, i) => item(id, i % 2 ? 'ch:278' : 'ch:231'))],
       ['Closing', everyone.map((screenId) => ({ screenId, on: [], boxId: null, contentId: null }))],
     ];
-    const addPreset = db.prepare('INSERT INTO presets VALUES (?, ?, ?, ?)');
+    const addPreset = db.prepare('INSERT INTO presets (id, name, items, sort) VALUES (?, ?, ?, ?)');
     presets.forEach(([name, items], i) => addPreset.run(`preset-${i + 1}`, name, JSON.stringify(items), i));
   });
 }

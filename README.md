@@ -14,7 +14,8 @@ See your whole bar from above, tap a TV, and turn it on or off or switch its inp
 - **Controls one TV or all of them.** Tap a few TVs, a room name or **Select all**, then pick power or an input. **Undo** takes back your last change.
 - **Finds the game.** Pick a game and the TVs that should show it. Viewpoint switches them to DIRECTV and tells you which channel to set on the box. [It can't change the channel itself yet.](#find-a-game)
 - **Turns the sound up and down.** Set the volume, mute, or pause the music for each set of speakers.
-- **Saves your favorites.** Presets set many TVs in one tap, such as opening or closing.
+- **Saves your favorites.** One tap on a preset sets the TVs, the volume and which speakers are muted, such as for game day or closing.
+- **Opens and closes by itself.** [Schedules](#set-a-schedule) use a preset or turn every TV off at set times, with exceptions for holidays and late nights.
 - **Gives everyone the right access.** You decide what each role can do, and the activity log shows who changed what.
 - **Keeps sign-ins safe.** Every connection is encrypted, and two-step sign-in is there for anyone who wants it. An admin can require it.
 - **Works on what you have.** Use a phone, tablet or computer. Nothing to install on them.
@@ -195,6 +196,28 @@ The LG, Sony, Samsung and infrared code has only been tested against pretend TVs
 
 If something fails, write down the brand, model, step and the exact message, and send them to whoever looks after Viewpoint for you. Keep them off GitHub, because this repository is public. Logs can hold names and network addresses, so the same goes for those.
 
+## Make a preset
+
+Set the TVs the way you want them, open **Presets** and choose **New preset**. It saves whether each TV is on, and its input. Under **Speakers**, pick the ones it should set, then choose their volume and whether they're muted. Anything you leave out stays as it is.
+
+Someone who uses a preset only changes the TVs and speakers their role allows. Viewpoint tells them what it left alone.
+
+## Set a schedule
+
+<img src="docs/images/schedules.png" width="560" alt="Schedules page with opening and closing times and a holiday">
+
+Open **Schedules** (under **More** on a phone) and choose **New schedule**. Pick a preset or **Turn every TV off**, then a time and days.
+
+- **Stay open late tonight:** choose **Change once** on the closing schedule and enter a new time, or skip it.
+- **Holidays and other days:** choose **Add a day**. Mark it closed, or change what runs and when.
+- **After midnight:** times before 5:00 AM belong to the night before. Friday's 1:30 AM closing runs early on Saturday.
+- **Time zone:** it comes from the device that saves the first schedule. Change it at the bottom of the page.
+- **No questions asked:** a schedule doesn't stop to ask before changing the building's sound.
+- **If the server was off:** a schedule less than 15 minutes late still runs. After that it's skipped, and **Activity** says so.
+- **If a TV doesn't answer:** the TV shows it, and so does **Activity**. A schedule doesn't try again.
+
+Roles need **Set schedules for the whole building**. Roles you made before this was added don't have it, so turn it on under **People**. People limited to certain rooms can't set schedules.
+
 ## Add your speakers
 
 Open **Sound** and choose **Add speakers**. Viewpoint looks for Bluesound and HEOS speakers on your network. Tap one, check its name and room, and save. If yours isn't listed, choose **Enter an address**.
@@ -212,7 +235,7 @@ Open **Sound** and choose **Add speakers**. Viewpoint looks for Bluesound and HE
 - Changes made in the maker's own app show up within 15 to 30 seconds, or about a minute for Sonos.
 - If a speaker drops off, its card says **No answer** with what it last reported, and recovers by itself when the speaker is back.
 - Play picks up whatever was on last. Choose the music in the maker's app.
-- **Undo** and presets cover TVs only, not sound.
+- A [preset](#make-a-preset) can set volume and mute, and **Undo** puts both back. **Undo** doesn't cover changes made on the **Sound** page, and presets never start or pause music.
 - Roles need **Change volume and music**. Roles you made before this was added don't have it, so turn it on under **People**.
 
 ### Find a game
@@ -315,7 +338,9 @@ Certificates, the Cloudflare token and the key that protects two-step secrets, T
 ### How it fits together
 
 - `src/shared`: types and permissions used by both sides
-- `src/server/engine.ts`: checks every command, sends it, tracks what each device reports, and handles undo and presets
+- `src/server/engine.ts`: checks every command, sends it, tracks what each device reports, and handles undo
+- `src/server/presets.ts`: presets across TVs and speakers, and undoing both
+- `src/server/schedules.ts`: when schedules run, special days and time zones
 - `src/server/devices.ts`: the small interface each device driver implements, and the simulator
 - `src/server/drivers/`: real TVs. `lan.ts` does the waking, waiting and checking for every brand, and each brand has one file for its protocol. `find.ts` looks for TVs on the network. `infrared.ts` holds the infrared codes and the Global Caché sender
 - `src/server/discover.ts`: searching the building's network, shared by TVs and speakers

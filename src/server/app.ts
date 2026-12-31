@@ -21,6 +21,9 @@ import {
   type NearbyTv,
   type LogRow,
   type Permission,
+  type Preset,
+  type PresetItem,
+  type PresetSound,
   type PlanPicture,
   type SessionInfo,
   type TabletRow,
@@ -54,6 +57,8 @@ import { Listings } from './games/listings.ts';
 import { gameRoutes } from './games/routes.ts';
 import { UserError } from './errors.ts';
 import { Limiter } from './limiter.ts';
+import { Presets } from './presets.ts';
+import { scheduleRoutes, Schedules } from './schedules.ts';
 import { Monitor } from './monitor.ts';
 import { ServerLog } from './server-log.ts';
 import type { Certificates } from './tls.ts';
@@ -152,6 +157,8 @@ export async function buildApp(options: AppOptions) {
   const { db, engine } = options;
   const games = options.games ?? new Listings(db);
   const audio = options.audio ?? new AudioEngine(db);
+  const presets = new Presets(engine, audio);
+  const schedules = new Schedules(db, engine, presets);
   const auth = new Auth(db, options.vault);
   const { certificates, trusted } = options;
   const serverLog = options.serverLog ?? new ServerLog();
@@ -579,28 +586,47 @@ export async function buildApp(options: AppOptions) {
 
   app.post<{ Params: { id: string } }>('/api/undo/:id', async (req) => {
     const actor = ready(req);
-    return engine.undo(actor, req.params.id, parse(confirmSchema, req.body).confirmAudio);
+    return presets.undo(actor, req.params.id, parse(confirmSchema, req.body).confirmAudio);
   });
 
   // ---- Presets ----
 
   app.post<{ Params: { id: string } }>('/api/presets/:id/apply', async (req) => {
     const actor = ready(req, 'presets.use');
-    return engine.applyPreset(actor, req.params.id, parse(confirmSchema, req.body).confirmAudio);
+    return presets.use(actor, req.params.id, parse(confirmSchema, req.body).confirmAudio);
   });
 
-  const presetSchema = z.object({ name, screenIds: z.array(id).min(1, 'Pick at least one TV.').max(200) });
+  const presetSchema = z.object({
+    name,
+    screenIds: z.array(id).max(200),
+    sound: z.array(z.object({ zoneId: id, volume: z.number().int().min(0).max(100).nullable(), muted: z.boolean() })).max(100),
+  });
+  const checkPreset = (items: PresetItem[], sound: PresetSound[]) => {
+    if (!items.length && !sound.length) throw new UserError(400, 'invalid', 'Pick at least one TV or set of speakers.');
+    const zones = new Set(audio.rows().map((r) => r.id));
+    if (sound.some((s) => !zones.has(s.zoneId))) throw new UserError(400, 'invalid', 'Some of those speakers no longer exist.');
+  };
+  /** A schedule acts on the whole building, so changing its preset takes the same access as changing the schedule. */
+  const checkScheduled = (actor: Actor, preset: Preset) => {
+    if (schedules.using(preset.id).length && !schedules.mayEdit(actor)) {
+      throw new UserError(403, 'forbidden', 'A schedule uses this preset, so only someone who can set schedules can change it.');
+    }
+  };
 
   app.post('/api/presets', async (req) => {
     const actor = ready(req, 'presets.edit');
-    const body = parse(presetSchema, req.body);
+    const body = parse(presetSchema.partial({ sound: true }), req.body);
+    const items = engine.capturePreset(body.screenIds);
+    const sound = body.sound ?? [];
+    checkPreset(items, sound);
     const presetId = newId('p');
     const { next } = db.prepare('SELECT COALESCE(MAX(sort), 0) + 1 AS next FROM presets').get() as { next: number };
-    db.prepare('INSERT INTO presets VALUES (?, ?, ?, ?)').run(
+    db.prepare('INSERT INTO presets (id, name, items, sort, sound) VALUES (?, ?, ?, ?, ?)').run(
       presetId,
       body.name,
-      JSON.stringify(engine.capturePreset(body.screenIds)),
+      JSON.stringify(items),
       next,
+      JSON.stringify(sound),
     );
     writeLog(db, actor, `Created preset ${body.name}`);
     engine.changed();
@@ -613,9 +639,17 @@ export async function buildApp(options: AppOptions) {
     const preset = engine.presets().find((p) => p.id === req.params.id);
     if (!preset) throw new UserError(404, 'not_found', 'That preset no longer exists.');
     const items = body.screenIds ? engine.capturePreset(body.screenIds) : preset.items;
-    db.prepare('UPDATE presets SET name = ?, items = ? WHERE id = ?').run(
+    // Speakers removed since don't get in the way of other edits.
+    const zones = new Set(audio.rows().map((r) => r.id));
+    const sound = body.sound ?? preset.sound.filter((s) => zones.has(s.zoneId));
+    if (body.screenIds || body.sound) {
+      checkScheduled(actor, preset);
+      checkPreset(items, sound);
+    }
+    db.prepare('UPDATE presets SET name = ?, items = ?, sound = ? WHERE id = ?').run(
       body.name ?? preset.name,
       JSON.stringify(items),
+      JSON.stringify(sound),
       preset.id,
     );
     writeLog(db, actor, `Updated preset ${body.name ?? preset.name}`);
@@ -627,11 +661,15 @@ export async function buildApp(options: AppOptions) {
     const actor = ready(req, 'presets.edit');
     const preset = engine.presets().find((p) => p.id === req.params.id);
     if (!preset) throw new UserError(404, 'not_found', 'That preset no longer exists.');
+    const [used] = schedules.using(preset.id);
+    if (used) throw new UserError(409, 'in_use', `The schedule ${used} uses this preset. Change or delete that schedule first.`);
     db.prepare('DELETE FROM presets WHERE id = ?').run(preset.id);
     writeLog(db, actor, `Deleted preset ${preset.name}`);
     engine.changed();
     return { ok: true };
   });
+
+  scheduleRoutes(app, { db, engine, schedules, ready, parse });
 
   // ---- Activity log ----
 
@@ -1211,5 +1249,5 @@ export async function buildApp(options: AppOptions) {
     reply.status(404).send({ code: 'not_found', message: 'There is nothing here.' }),
   );
 
-  return { app, auth, setupCode };
+  return { app, auth, setupCode, schedules };
 }

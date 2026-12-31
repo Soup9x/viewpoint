@@ -71,7 +71,7 @@ const audio = new AudioEngine(db, { simulated: args.demo, sonos: new Sonos(db, v
 const games = new Listings(db, { sample: args.demo, ...(vault && { vault }) });
 const monitor = new Monitor({ engine, log: serverLog, ...(dataDir && { dataDir, dbFile }) });
 serverLog.started(monitor.build.version);
-const { app, auth, setupCode } = await buildApp({
+const { app, auth, setupCode, schedules } = await buildApp({
   db,
   engine,
   audio,
@@ -104,6 +104,14 @@ const poller = setInterval(async () => {
 }, 4000);
 
 const audioPoller = setInterval(() => audio.poll().catch((err: unknown) => console.error(err)), 1000);
+
+const scheduler = setInterval(() => {
+  try {
+    schedules.tick();
+  } catch (err) {
+    console.error(err);
+  }
+}, 5000);
 
 const port = Number(args.port);
 const host = args.lan ? '0.0.0.0' : '127.0.0.1';
@@ -151,6 +159,7 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
     clearInterval(gamesPoller);
     clearInterval(poller);
     clearInterval(audioPoller);
+    clearInterval(scheduler);
     clearInterval(renewer);
     trusted?.close();
     front?.close();
