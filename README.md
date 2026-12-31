@@ -271,6 +271,7 @@ Certificates and the key that protects two-step secrets, TV keys and the Sonos s
 - `src/server/schedules.ts`: when schedules run, special days and time zones
 - `src/server/devices.ts`: the small interface each device driver implements, and the simulator
 - `src/server/drivers/`: real TVs. `lan.ts` does the waking, waiting and checking for every brand, and each brand has one file for its protocol. `find.ts` looks for TVs on the network. `infrared.ts` holds the infrared codes and the Global Caché sender
+- `src/server/discover.ts`: searching the building's network, shared by TVs and speakers
 - `src/server/audio`: speakers. `engine.ts` checks and queues commands, with one driver file per maker
 - `src/server/auth.ts`: passwords, PINs, sessions, roles
 - `src/server/two-step.ts`: authenticator codes, recovery codes and who must use them

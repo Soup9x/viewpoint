@@ -3,7 +3,7 @@ import { createServer, type Server } from 'node:http';
 import { createServer as createTcp, type AddressInfo } from 'node:net';
 import { afterEach, expect, test } from 'vitest';
 import { findTvs } from '../src/server/drivers/find.ts';
-import { isLocalAddress } from '../src/server/drivers/lan.ts';
+import { isLocalAddress } from '../src/server/discover.ts';
 
 /** Pretend devices answering a search, each at its own address on this computer. */
 const LG = 'urn:lge-com:service:webos-second-screen:1';

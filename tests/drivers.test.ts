@@ -1,7 +1,8 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import { DeviceProblem, NoAnswer } from '../src/server/devices.ts';
 import { checkGateway, InfraredTv } from '../src/server/drivers/infrared.ts';
-import { cleanMac, isLocalAddress, LanTv, wakeOnLan, type Protocol } from '../src/server/drivers/lan.ts';
+import { isLocalAddress } from '../src/server/discover.ts';
+import { cleanMac, LanTv, wakeOnLan, type Protocol } from '../src/server/drivers/lan.ts';
 import { LgWebos } from '../src/server/drivers/lg.ts';
 import { SamsungMdc } from '../src/server/drivers/samsung.ts';
 import { Sony } from '../src/server/drivers/sony.ts';
@@ -142,8 +143,8 @@ test('silence means off only after Viewpoint turned it off, and never for sure',
 });
 
 test('only addresses on a local network are accepted', () => {
-  for (const ok of ['192.168.1.50', '10.0.0.9', '172.16.4.4', '169.254.3.3']) expect(isLocalAddress(ok), ok).toBe(true);
-  for (const bad of ['8.8.8.8', '127.0.0.1', '172.32.0.1', 'tv.example.com', '192.168.1.256', '192.168.1.050', '10.1.1.1/x', '0.0.0.0', '']) {
+  for (const ok of ['192.168.1.50', '10.0.0.9', '172.16.4.4']) expect(isLocalAddress(ok), ok).toBe(true);
+  for (const bad of ['8.8.8.8', '127.0.0.1', '169.254.3.3', '172.32.0.1', 'tv.example.com', '192.168.1.256', '192.168.1.050', '10.1.1.1/x', '0.0.0.0', '']) {
     expect(isLocalAddress(bad), bad).toBe(false);
   }
   expect(cleanMac('AA-BB-CC-00-11-22')).toBe('aa:bb:cc:00:11:22');

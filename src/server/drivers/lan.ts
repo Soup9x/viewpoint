@@ -139,13 +139,6 @@ export class LanTv implements TvDriver {
 const toInt = (ip: string) => ip.split('.').reduce((n, part) => ((n << 8) | Number(part)) >>> 0, 0);
 const toIp = (n: number) => [24, 16, 8, 0].map((s) => (n >>> s) & 255).join('.');
 
-/** Addresses only a local network uses, so a TV can't be set to something on the internet. */
-export function isLocalAddress(ip: string): boolean {
-  if (!/^(\d{1,3}\.){3}\d{1,3}$/.test(ip) || ip.split('.').some((p) => Number(p) > 255 || String(Number(p)) !== p)) return false;
-  const [a, b] = ip.split('.').map(Number) as [number, number];
-  return a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254);
-}
-
 /** Accepts the usual ways of writing one. Null when it isn't one, or is empty. */
 export function cleanMac(mac: unknown): string | null {
   const hex = typeof mac === 'string' ? mac.replace(/[:\-.\s]/g, '').toLowerCase() : '';

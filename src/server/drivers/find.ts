@@ -1,7 +1,6 @@
 import { connect } from 'node:net';
 import type { LinkProtocol, NearbyTv } from '../../shared/types.ts';
-import { searchUpnp } from '../discover.ts';
-import { isLocalAddress } from './lan.ts';
+import { isLocalAddress, searchUpnp } from '../discover.ts';
 
 /**
  * What each brand's TVs call themselves. Asking for exactly these keeps the search
