@@ -7,7 +7,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import type { ApplyResult, BoxKind, Me, Snapshot } from '../shared/types.ts';
+import type { ApplyResult, BoxKind, LiveState, Me } from '../shared/types.ts';
 import { BOX_LABEL } from '../shared/types.ts';
 import { ApiError, api } from './api.ts';
 
@@ -119,7 +119,7 @@ interface Toast {
 
 export interface AppContext {
   me: Me;
-  snapshot: Snapshot;
+  snapshot: LiveState;
   /** Sends a command, asking first if the building's sound may change. True when it was sent. */
   command: (url: string, body: object, done: string) => Promise<boolean>;
   notify: (text: string, bad?: boolean) => void;

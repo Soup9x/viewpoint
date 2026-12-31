@@ -91,12 +91,15 @@ export class Monitor {
   }
 
   private tvs() {
-    const all = this.options.engine.snapshot(WATCHER).screens.flatMap((s) =>
+    const snapshot = this.options.engine.snapshot(WATCHER);
+    const every = snapshot.screens.flatMap((s) =>
       s.tvs.map((t) => ({ ...t, label: s.kind === 'group' ? `${s.name}, ${t.name}` : s.name })),
     );
+    // Once any TV is real, a practice one must not count as answering. TVs say which they are after #3.
+    const all = snapshot.simulated ? every : every.filter((t: { id: string; simulated?: boolean }) => !t.simulated);
     // Infrared is one-way, so "answering" would be a guess.
     const twoWay = all.filter((t) => t.control !== 'ir');
-    return { twoWay, silent: twoWay.filter((t) => !t.online), lastSent: all.length - twoWay.length };
+    return { twoWay, silent: twoWay.filter((t) => !t.online), lastSent: all.length - twoWay.length, practice: every.length - all.length };
   }
 
   private watchTvs() {
@@ -171,7 +174,7 @@ export class Monitor {
       disk,
       databaseSize: this.databaseSize(),
       openScreens,
-      tvs: { answering: tvs.twoWay.length - tvs.silent.length, silent: tvs.silent.map((t) => t.label), lastSent: tvs.lastSent },
+      tvs: { answering: tvs.twoWay.length - tvs.silent.length, silent: tvs.silent.map((t) => t.label), lastSent: tvs.lastSent, practice: tvs.practice },
       notices,
       errorsToday,
     };

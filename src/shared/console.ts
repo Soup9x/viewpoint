@@ -54,7 +54,13 @@ export interface Overview {
   databaseSize: number;
   openScreens: number;
   /** `lastSent` TVs use infrared, so nobody can know whether they answer. */
-  tvs: { answering: number; silent: string[]; lastSent: number };
+  tvs: {
+    answering: number;
+    silent: string[];
+    lastSent: number;
+    /** Simulated TVs left out of the other counts, because some TVs are real. 0 while every TV is simulated. */
+    practice: number;
+  };
   notices: Notice[];
   errorsToday: number;
 }

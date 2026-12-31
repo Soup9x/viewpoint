@@ -13,6 +13,7 @@ import {
   type ScreenKind,
   type FixtureKind,
   PLAN,
+  type LiveState,
   type LogRow,
   type Permission,
   type SessionInfo,
@@ -34,6 +35,8 @@ import {
   type Origin,
   type UserRecord,
 } from './auth.ts';
+import { AudioEngine } from './audio/engine.ts';
+import { audioRoutes } from './audio/routes.ts';
 import { consoleRoutes, isPhone } from './console.ts';
 import { getSetting, newId, setSetting, tx, writeLog, type Db } from './db.ts';
 import type { Engine } from './engine.ts';
@@ -47,6 +50,8 @@ import type { Vault } from './vault.ts';
 export interface AppOptions {
   db: Db;
   engine: Engine;
+  /** Left out: simulated speakers, so nothing real is contacted. */
+  audio?: AudioEngine;
   webRoot?: string;
   demo?: boolean;
   /** Serve HTTPS with these. */
@@ -125,6 +130,7 @@ function parse<T extends z.ZodType>(schema: T, body: unknown): z.infer<T> {
 
 export async function buildApp(options: AppOptions) {
   const { db, engine } = options;
+  const audio = options.audio ?? new AudioEngine(db);
   const auth = new Auth(db, options.vault);
   const { certificates } = options;
   const serverLog = options.serverLog ?? new ServerLog();
@@ -432,6 +438,7 @@ export async function buildApp(options: AppOptions) {
   // ---- Live picture of every TV ----
 
   const streams = new Set<{ hash: string; raw: ServerResponse }>();
+  const live = (actor: Actor): LiveState => ({ ...engine.snapshot(actor), audio: audio.view(actor), audioSimulated: audio.simulated });
   const push = (stream: { hash: string; raw: ServerResponse }) => {
     const actor = auth.actor(stream.hash, false);
     if (!actor || actor.mustChangePassword || actor.mustSetUpTwoStep) {
@@ -439,19 +446,20 @@ export async function buildApp(options: AppOptions) {
       streams.delete(stream);
       return;
     }
-    stream.raw.write(`data: ${JSON.stringify(engine.snapshot(actor))}\n\n`);
+    stream.raw.write(`data: ${JSON.stringify(live(actor))}\n\n`);
   };
   /** Sends everyone a fresh picture, and ends streams whose session is over. */
   const checkStreams = () => {
     for (const stream of streams) push(stream);
   };
   let queued: NodeJS.Timeout | null = null;
-  const stopListening = engine.onChange(() => {
+  const pushSoon = () => {
     queued ??= setTimeout(() => {
       queued = null;
       checkStreams();
     }, 30);
-  });
+  };
+  const stopListening = [engine.onChange(pushSoon), audio.onChange(pushSoon)];
   const heartbeat = setInterval(checkStreams, 15_000);
 
   app.get('/api/stream', (req, reply) => {
@@ -474,11 +482,13 @@ export async function buildApp(options: AppOptions) {
     monitor.close();
     clearInterval(heartbeat);
     if (queued) clearTimeout(queued);
-    stopListening();
+    for (const stop of stopListening) stop();
     for (const { raw } of streams) raw.end();
   });
 
-  app.get('/api/state', async (req) => engine.snapshot(ready(req)));
+  app.get('/api/state', async (req) => live(ready(req)));
+
+  audioRoutes(app, { db, audio, ready, parse });
 
   // ---- Changing TVs ----
 

@@ -66,6 +66,21 @@ test('a TV that stops answering is reported, and one on infrared is never called
   expect(after.notices.some((n) => n.text === 'Bar 1 is not answering')).toBe(true);
 });
 
+test('once a TV is real, practice TVs are not counted as answering or silent', () => {
+  const engine = new Engine(openDb(':memory:'), new Simulator(0));
+  const snapshot = engine.snapshot({ id: '', permissions: [], areaIds: null } as never);
+  const tv = (name: string, simulated: boolean, online: boolean, control = 'network') => ({ name, kind: 'single', tvs: [{ id: name, name, control, online, simulated }] });
+  const screens = [tv('Real on', false, true), tv('Real off', false, false), tv('Real IR', false, true, 'ir'), tv('Pretend on', true, true), tv('Pretend off', true, false)];
+  const log = new ServerLog();
+  const monitor = new Monitor({ engine, log });
+  const see = vi.spyOn(engine, 'snapshot').mockReturnValue({ ...snapshot, simulated: false, screens } as never);
+  expect(monitor.overview(1, 0).tvs).toEqual({ answering: 1, silent: ['Real off'], lastSent: 1, practice: 2 });
+  expect(log.list().map((e) => e.message)).toEqual(['Real off stopped answering']);
+  see.mockReturnValue({ ...snapshot, simulated: true, screens } as never);
+  expect(monitor.overview(1, 0).tvs).toMatchObject({ answering: 2, practice: 0 });
+  monitor.close();
+});
+
 test('the log says when a TV drops off and comes back, once each', async () => {
   const db = openDb(':memory:');
   await seedDemo(db, new Auth(db));
