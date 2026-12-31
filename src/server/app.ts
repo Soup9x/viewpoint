@@ -43,6 +43,7 @@ import {
 } from './auth.ts';
 import { AudioEngine } from './audio/engine.ts';
 import { audioRoutes } from './audio/routes.ts';
+import { consoleRoutes, isPhone } from './console.ts';
 import { getSetting, newId, setSetting, tx, writeLog, type Db } from './db.ts';
 import { DeviceProblem, NoAnswer } from './devices.ts';
 import { isLocalAddress } from './discover.ts';
@@ -50,6 +51,8 @@ import type { Paired } from './drivers/lan.ts';
 import type { Engine } from './engine.ts';
 import { UserError } from './errors.ts';
 import { Limiter } from './limiter.ts';
+import { Monitor } from './monitor.ts';
+import { ServerLog } from './server-log.ts';
 import type { Certificates } from './tls.ts';
 import type { Trusted } from './trusted.ts';
 import type { Vault } from './vault.ts';
@@ -70,6 +73,9 @@ export interface AppOptions {
   /** Encrypts two-step secrets. Without one, they only last until a restart. */
   vault?: Vault;
   logger?: boolean;
+  /** What the server console shows. Without them, it only knows what happened since this start. */
+  serverLog?: ServerLog;
+  monitor?: Monitor;
 }
 
 
@@ -139,6 +145,8 @@ export async function buildApp(options: AppOptions) {
   const audio = options.audio ?? new AudioEngine(db);
   const auth = new Auth(db, options.vault);
   const { certificates, trusted } = options;
+  const serverLog = options.serverLog ?? new ServerLog();
+  const monitor = options.monitor ?? new Monitor({ engine, log: serverLog });
   const serverFactory: FastifyServerFactory<Server> = (handler) =>
     certificates
       ? createHttpsServer({
@@ -177,7 +185,9 @@ export async function buildApp(options: AppOptions) {
       return reply.status(err.statusCode).send({ code: 'invalid', message: 'That request was not valid.' });
     }
     req.log.error(err);
-    if (!options.logger) console.error(err);
+    // The route's pattern, not the address, which can hold ids.
+    serverLog.add('error', `${req.method} ${req.routeOptions.url ?? 'unknown page'} failed: ${err.message}`, err);
+    if (!options.logger) process.stderr.write(`${err.stack ?? err.message}\n`);
     return reply.status(500).send({ code: 'server', message: 'Something went wrong in Viewpoint. Try again.' });
   });
 
@@ -197,6 +207,11 @@ export async function buildApp(options: AppOptions) {
     if (req.method !== 'GET' && req.headers['x-viewpoint'] !== '1') {
       throw new UserError(403, 'forbidden', 'That request did not come from Viewpoint.');
     }
+  });
+
+  app.addHook('onResponse', async (req, reply) => {
+    if (reply.statusCode !== 401 || !req.routeOptions.url?.startsWith('/api/login')) return;
+    serverLog.add('warning', `Wrong sign-in from ${originOf(req).address}`);
   });
 
   const sessionHash = (req: FastifyRequest) => {
@@ -527,6 +542,7 @@ export async function buildApp(options: AppOptions) {
   });
 
   app.addHook('preClose', async () => {
+    monitor.close();
     clearInterval(heartbeat);
     if (queued) clearTimeout(queued);
     for (const stop of stopListening) stop();
@@ -1114,6 +1130,19 @@ export async function buildApp(options: AppOptions) {
     return { ok: true };
   });
 
+  // ---- Server console: admins only, on a computer ----
+
+  consoleRoutes(app, {
+    monitor,
+    log: serverLog,
+    guard: (req) => {
+      const actor = ready(req);
+      adminOnly(actor);
+      withPassword(actor);
+    },
+    openScreens: () => streams.size,
+  });
+
   // ---- Practice tools: only affect the simulated devices ----
 
   app.post<{ Params: { id: string } }>('/api/simulate/:id', async (req) => {
@@ -1130,6 +1159,7 @@ export async function buildApp(options: AppOptions) {
 
   if (options.webRoot && existsSync(options.webRoot)) {
     await app.register(fastifyStatic, { root: options.webRoot });
+    app.get('/console', (req, reply) => (isPhone(req) ? reply.redirect('/') : reply.sendFile('console.html')));
   }
   app.setNotFoundHandler((_req, reply) =>
     reply.status(404).send({ code: 'not_found', message: 'There is nothing here.' }),

@@ -11,7 +11,9 @@ import { openDb, writeLog } from './db.ts';
 import { Simulator } from './devices.ts';
 import { lan } from './drivers/index.ts';
 import { Engine } from './engine.ts';
+import { Monitor } from './monitor.ts';
 import { DEMO_PASSWORD, DEMO_PIN, seedDemo, seedSite } from './seed.ts';
+import { ServerLog } from './server-log.ts';
 import { buildingAddress, loadCertificates, secureFront } from './tls.ts';
 import { Trusted } from './trusted.ts';
 import { openVault } from './vault.ts';
@@ -27,6 +29,11 @@ const { values: args } = parseArgs({
     port: { type: 'string', default: process.env.PORT ?? '8080' },
   },
 });
+
+// The demo forgets everything, so its log does too.
+const dataDir = args.demo ? undefined : dirname(process.env.VIEWPOINT_DB ?? 'data/viewpoint.db');
+const serverLog = new ServerLog(dataDir && join(dataDir, 'logs'));
+serverLog.capture();
 
 const dbFile = args.demo ? ':memory:' : (process.env.VIEWPOINT_DB ?? 'data/viewpoint.db');
 const db = openDb(dbFile);
@@ -59,10 +66,14 @@ const vault = args.demo ? undefined : openVault(keys);
 const engine = new Engine(db, new Simulator(), { channels: args.channels, network: args.demo ? null : lan, ...(vault && { vault }) });
 // Demo speakers are pretend. Otherwise, only speakers an admin adds are ever contacted.
 const audio = new AudioEngine(db, { simulated: args.demo, sonos: new Sonos(db, vault) });
+const monitor = new Monitor({ engine, log: serverLog, ...(dataDir && { dataDir, dbFile }) });
+serverLog.started(monitor.build.version);
 const { app, auth, setupCode } = await buildApp({
   db,
   engine,
   audio,
+  serverLog,
+  monitor,
   demo: args.demo,
   webRoot: fileURLToPath(new URL('../../dist', import.meta.url)),
   behindHttps,
@@ -139,6 +150,7 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
     engine.close();
     await audio.idle();
     db.close();
+    serverLog.stopped();
     process.exit(0);
   });
 }

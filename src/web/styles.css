@@ -217,6 +217,7 @@ details .row { margin-top: 8px; flex-wrap: wrap; }
 .tools { display: grid; gap: 10px; }
 .add-row { display: flex; flex-wrap: wrap; gap: 8px; }
 .add-row button { padding: 0 12px; }
+.add-row a { display: inline-flex; align-items: center; min-height: 44px; padding: 0 12px; border: 1px solid var(--edge); border-radius: var(--radius); background: var(--raised); color: inherit; font-weight: 600; text-decoration: none; }
 .selected-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; min-height: 44px; }
 .selected-row input { flex: 1 1 200px; max-width: 320px; }
 .start-over { justify-self: start; }
