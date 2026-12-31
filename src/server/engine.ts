@@ -568,6 +568,7 @@ export class Engine {
     const failed = new Set<object>();
     const silent: string[] = [];
     const problems: string[] = [];
+    let cause: unknown;
     const called = (tv: Tv) => (screen.kind === 'single' ? screen.name : tv.name);
     // A shared TV that was off may have missed a source change, so match it to the rest of the group.
     const feed = box ?? (screen.kind === 'group' && power.some((p) => p.on) ? this.activeBox(screen) : null);
@@ -579,7 +580,10 @@ export class Engine {
         failed.add(device);
         device.online = err instanceof DeviceProblem;
         if (err instanceof DeviceProblem) problems.push(`${what} ${err.message}`);
-        else silent.push(what);
+        else {
+          silent.push(what);
+          cause ??= err;
+        }
       }
     };
     await Promise.all(
@@ -613,6 +617,8 @@ export class Engine {
       screen.error = problems.join('. ');
       screen.errorUntil = problems.length > (silent.length ? 1 : 0) ? Date.now() + PROBLEM_SHOWN : 0;
       writeLog(this.db, null, `${screen.name}: ${screen.error}`, false);
+      // The activity log says what happened. The server's own log also keeps why.
+      console.warn(`${screen.name}: ${screen.error}`, cause);
     }
   }
 

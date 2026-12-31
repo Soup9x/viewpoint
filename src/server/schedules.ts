@@ -169,6 +169,7 @@ export class Schedules {
       if (now - at > GRACE) {
         const when = new Date(at).toLocaleString('en-US', { timeZone: zone, weekday: 'long', hour: 'numeric', minute: '2-digit' });
         writeLog(this.db, null, `Schedule ${schedule.name} didn't run on ${when}, because Viewpoint wasn't running`, false);
+        console.warn(`Schedule ${schedule.name} didn't run on ${when}, because Viewpoint wasn't running`);
       } else {
         this.run(schedule);
       }
@@ -189,7 +190,8 @@ export class Schedules {
       if (!applied) writeLog(this.db, actor, 'Ran, and everything was already set');
     } catch (err) {
       writeLog(this.db, actor, err instanceof UserError ? err.message : "Didn't run, because something went wrong in Viewpoint", false);
-      if (!(err instanceof UserError)) console.error(err);
+      if (err instanceof UserError) console.warn(`${actor.name} didn't run: ${err.message}`);
+      else console.error(err);
     }
   }
 

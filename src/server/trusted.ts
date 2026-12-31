@@ -275,6 +275,7 @@ export class Trusted {
       try {
         this.update({ problem, tryAfter: Date.now() + RETRY });
         this.options.log(`Could not get a trusted certificate for ${this.state.name}. ${problem}`, false);
+        if (err instanceof UserError) console.warn(`Could not get a trusted certificate. ${problem}`);
       } catch (failed) {
         console.error(failed);
       }

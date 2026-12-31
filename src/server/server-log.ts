@@ -24,6 +24,10 @@ export function redact(text: string): string {
     .replace(/(?<![\w-])(?=[\w-]*\d)[\w-]{32,}={0,2}/g, '[hidden]');
 }
 
+/** One entry as plain text, for the download and for Docker's log. */
+export const asText = (e: ServerLogEntry) =>
+  `${new Date(e.at).toISOString()} ${e.level.toUpperCase().padEnd(7)} ${e.message}${e.detail ? `\n    ${e.detail.replaceAll('\n', '\n    ')}` : ''}`;
+
 /** What the server did and what went wrong, for the console. Keeps two files at most, so it can't fill the disk. */
 export class ServerLog {
   private file: string | null = null;
@@ -31,6 +35,8 @@ export class ServerLog {
   private nextId = 1;
   /** Seen again within a minute, so a problem that repeats every few seconds doesn't bury the rest. */
   private recent = new Map<string, number>();
+  /** Set once the log also goes to the terminal, which is where Docker's log comes from. */
+  private print = false;
 
   constructor(dir?: string) {
     if (!dir) return;
@@ -61,7 +67,7 @@ export class ServerLog {
   add(level: LogLevel, message: string, cause?: unknown) {
     const now = Date.now();
     const entry: ServerLogEntry = { id: this.nextId, at: now, level, message: redact(message).slice(0, 500) };
-    if (cause !== undefined) entry.detail = redact(inspect(cause, { depth: 2 })).slice(0, 4000);
+    if (cause !== undefined) entry.detail = redact(typeof cause === 'string' ? cause : inspect(cause, { depth: 2 })).slice(0, 4000);
     const key = `${level} ${entry.message}`;
     if (level !== 'info' && now - (this.recent.get(key) ?? 0) < REPEAT) return;
     for (const [old, at] of this.recent) if (now - at >= REPEAT) this.recent.delete(old);
@@ -69,6 +75,7 @@ export class ServerLog {
     this.nextId++;
     this.entries.push(entry);
     if (this.entries.length > KEEP) this.entries.shift();
+    if (this.print) (level === 'info' ? process.stdout : process.stderr).write(`${asText(entry)}\n`);
     if (!this.file) return;
     try {
       if (existsSync(this.file) && statSync(this.file).size > FILE_LIMIT) renameSync(this.file, `${this.file}.1`);
@@ -113,12 +120,14 @@ export class ServerLog {
     return [...found.values()].sort((a, b) => b.lastAt - a.lastAt);
   }
 
-  /** Also records whatever the rest of the server prints as an error, and crashes. */
+  /**
+   * Also records whatever the rest of the server prints as an error, and crashes. From here on, every entry goes to
+   * the terminal too, so Docker's log and the console tell the same story, with the same things taken out.
+   */
   capture() {
+    this.print = true;
     for (const [method, level] of [['error', 'error'], ['warn', 'warning']] as const) {
-      const print = console[method].bind(console);
       console[method] = (...args: unknown[]) => {
-        print(...args);
         const err = args.find((a) => a instanceof Error);
         const text = args.filter((a) => typeof a === 'string').join(' ');
         this.add(level, [text, err?.message].filter(Boolean).join(': ') || inspect(args[0]), err);

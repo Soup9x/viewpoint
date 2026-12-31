@@ -2,7 +2,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { LOG_LEVELS, type LogLevel, type Problem, type ServerLogEntry } from '../shared/console.ts';
 import { UserError } from './errors.ts';
 import type { Monitor } from './monitor.ts';
-import type { ServerLog } from './server-log.ts';
+import { asText, type ServerLog } from './server-log.ts';
 
 const WEEK = 7 * 24 * 3600_000;
 
@@ -51,8 +51,7 @@ export function consoleRoutes(app: FastifyInstance, { monitor, log, guard, openS
 
   app.get('/api/console/logs.txt', async (req, reply) => {
     check(req);
-    const lines = log.list({ limit: Infinity }).reverse().map((e) =>
-      `${new Date(e.at).toISOString()} ${e.level.toUpperCase().padEnd(7)} ${e.message}${e.detail ? `\n    ${e.detail.replaceAll('\n', '\n    ')}` : ''}`);
+    const lines = log.list({ limit: Infinity }).reverse().map(asText);
     return reply
       .header('Content-Type', 'text/plain; charset=utf-8')
       .header('Content-Disposition', 'attachment; filename="viewpoint-log.txt"')
