@@ -35,10 +35,12 @@ UniFi Play can't be controlled directly. Ubiquiti publishes no interface for it,
 - The search for TVs has only met pretend ones. It asks for LG, Sony and Samsung TVs by name and never tries addresses one by one, because that would contact the boxes. We don't know which Samsung business displays answer. Infrared senders aren't searched for.
 - An encrypted TV connection isn't checked against a known certificate, because TVs sign their own. Someone already on the TV network could pose as a TV and collect its key.
 - TV keys and PINs are encrypted in the database with the key file in `data/keys`. Restoring a database without that file means connecting LG, Sony and Samsung TVs again.
-- Each device warns about the certificate until someone installs it there. A real domain name would avoid that.
+- Without a requested certificate, each device warns about the certificate until someone installs it there.
+- Trusted certificates were tested against Pebble, Let's Encrypt's test server, and a pretend Cloudflare. Not yet against the real ones, or with a real DNS server inside a building. On the first real one, check what it answers for IPv6 lookups of the name.
+- Only Cloudflare renews by itself. Other DNS companies need a record added by hand each time. Let's Encrypt plans a check that needs one permanent record (`dns-persist-01`), which would fix this for every company. It wasn't live on 2026-12-30. [Follow it here.](https://community.letsencrypt.org/t/dns-persist-01-deployment-status-and-timeline/246468)
 - If the server's address changes, the installer has to run again to put the new one in the certificate.
 - The Cloudflare tunnel rules are tested with made-up requests, not with a real tunnel. The installer doesn't set one up.
-- Two-step sign-in uses authenticator apps. Passkeys resist fake sign-in pages better, but they need a real domain name.
+- Two-step sign-in uses authenticator apps. Passkeys resist fake sign-in pages better, but they need a real domain name. Requesting a certificate now provides one.
 - No scheduled backup. The installer makes a copy only before an update.
 - The shared group's input is simulated as if its TVs switch it. In reality a switch or matrix in front of them probably does.
 - Channel listings and games are made up.
@@ -63,6 +65,7 @@ Viewpoint is never opened to the internet directly. A Cloudflare tunnel is an op
 - Real TVs, and finding them: `src/server/drivers/`, `src/server/discover.ts`
 - Two-step sign-in: `src/server/two-step.ts`
 - Certificates, written out byte by byte: `src/server/tls.ts`
+- Trusted certificates and the Cloudflare token: `src/server/trusted.ts`, `src/server/acme.ts`, `src/server/cloudflare.ts`
 - Undo, presets, queueing and polling when two people act at once: `src/server/engine.ts`
 - Update and rollback: `deploy/install.sh`
 

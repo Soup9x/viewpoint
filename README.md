@@ -62,7 +62,7 @@ Viewpoint runs in the phone's browser, so there's nothing to get from an app sto
 
 1. On a computer, open Viewpoint at the server's address, choose your name at the top right, then **Open on a phone**. It shows a code to scan.
 2. Join the same Wi-Fi on the phone and scan the code. Continue past the certificate warning and sign in.
-3. Tap **More**, then **Trust this device**, and follow the steps for your phone. This [stops the warning](#stop-the-browser-warning).
+3. Tap **More**, then **Trust this device**, and follow the steps for your phone. This [stops the warning](#stop-the-browser-warning). If you [requested a certificate](#request-a-certificate), there's no warning and you skip this step.
 4. Add it to the Home Screen. **iPhone:** in Safari, tap Share, then **Add to Home Screen**. **Android:** in Chrome, open the menu, then **Add to Home screen**.
 5. Open Viewpoint from its new icon and sign in.
 
@@ -85,9 +85,40 @@ You also get ten recovery codes. Keep them somewhere other than your phone.
 
 ### Stop the browser warning
 
+There are two ways. [Requesting a certificate](#request-a-certificate) works on every device at once, but needs a domain you own. Without one, trust each device by hand:
+
 Open your name and choose **Trust this device**. It has the certificate to download, steps for each kind of device, and a fingerprint to compare with the one the installer showed. You do this once per device.
 
 The certificate can only vouch for private addresses and local names, never for public websites. Give your server a fixed address. If the address changes, run the installer again.
+
+### Request a certificate
+
+With a name such as `viewpoint.example.com`, phones open Viewpoint without a warning and with nothing to install. As an admin, open **Setup** and choose **Request a certificate**. It takes you through four steps, and you can stop and come back at any point.
+
+You need a domain you own and access to its DNS settings, and the server needs to reach the internet. The certificate is free and comes from [Let's Encrypt](https://letsencrypt.org). Nothing is opened to the internet: Let's Encrypt checks a record in your domain's public DNS and never connects to your server.
+
+1. **Choose a name.** Put any word in front of your domain. Your website and email aren't affected.
+2. **Prove it's yours.** This depends on where your domain's DNS is managed:
+   - **Cloudflare:** paste an API token with **Zone Read** and **DNS Edit**, limited to that one domain. Viewpoint adds the record, removes it again, and renews by itself.
+   - **Anywhere else:** Viewpoint shows a TXT record to add. You do this again at each renewal, and admins see a warning when it's time. That's every two months today, and more often as Let's Encrypt [shortens its certificates](https://letsencrypt.org/2026/10/07/64-day-certs).
+3. **Get the certificate.** Viewpoint fetches and installs it. If something goes wrong, it says what and what to do.
+4. **Connect your network.** Point the name at your server's own address, in one of two ways:
+   - **On your own DNS server**, if you run one, such as a firewall, router or Pi-hole. If you have to add the whole domain there, set it to pass on names it doesn't know, often called non-authoritative. Otherwise the rest of your domain stops opening on that network.
+   - **At your DNS company**, next to your domain's other records. Anyone can then look up the server's private address, but can't reach it from outside. Some routers block this until you allow the name under DNS rebind protection.
+
+Viewpoint notices when a device opens the new address, and the request is done.
+
+**To leave out the port:** the address is `https://viewpoint.example.com:8080` until you run the installer again with `--port 443`. Then it's `https://viewpoint.example.com`.
+
+Good to know:
+
+- People sign in again at the new address, and shared tablets need approving again.
+- The old address keeps working, with its warning.
+- The name appears in public certificate lists.
+- If your firewall inspects encrypted traffic, exempt `acme-v02.api.letsencrypt.org` and `api.cloudflare.com` for this server.
+- If one phone can't open the name, turn off Private DNS, iCloud Private Relay or a VPN on it. Those skip your DNS server.
+- If only some devices can't open it, add any TXT record for the name itself, such as `viewpoint.example.com` with the value `internal`, at your DNS company. Your own DNS server may pass lookups it has no answer for, such as IPv6, to public DNS, and a few devices give up if that says the name doesn't exist.
+- If the certificate ever runs out, open Viewpoint by its IP address and renew it in **Setup**.
 
 ### Reach it from outside (optional)
 
@@ -236,9 +267,10 @@ Working on the code, or pointing a coding agent at it? Read [CLAUDE.md](CLAUDE.m
 | `--port` or `PORT` | Port to use, 8080 by default |
 | `VIEWPOINT_DB` | Where the database file lives |
 | `VIEWPOINT_HOSTS` | Extra addresses or names for the certificate, separated by commas |
+| `VIEWPOINT_ACME` | Another ACME directory address for trusted certificates, such as a test server. Let's Encrypt by default. |
 | `VIEWPOINT_HTTPS=1` | Turns off Viewpoint's own encryption, for use behind a reverse proxy that already provides HTTPS. Make sure nothing else can reach the port. |
 
-Certificates and the key that protects two-step secrets, TV keys and the Sonos sign-in are in `data/keys`. Back it up together with the database, and keep both private.
+Certificates, the Cloudflare token and the key that protects two-step secrets, TV keys and the Sonos sign-in are in `data/keys`. Back it up together with the database, and keep both private.
 
 ### How it fits together
 
@@ -251,6 +283,7 @@ Certificates and the key that protects two-step secrets, TV keys and the Sonos s
 - `src/server/auth.ts`: passwords, PINs, sessions, roles
 - `src/server/two-step.ts`: authenticator codes, recovery codes and who must use them
 - `src/server/tls.ts`: the certificates, and sending plain connections to HTTPS
+- `src/server/trusted.ts`: the public certificate for a real domain name. `acme.ts` talks to Let's Encrypt and `cloudflare.ts` adds the DNS record
 - `src/server/app.ts`: the web API and the live update stream
 - `src/web`: the React app. Colors, fonts and logos in `styles.css` and `public` follow the Havron brand guide v1.0
 
