@@ -8,6 +8,7 @@ import {
   type Catalog,
   type Change,
   type Fixture,
+  type PlanPicture,
   type ScreenView,
 } from '../shared/types.ts';
 import { clock, Icon, SourceTag, useApp } from './ui.tsx';
@@ -237,11 +238,15 @@ export const FixtureShape = ({ f }: { f: Fixture }) => (
   </span>
 );
 
+export const pictureUrl = (p: PlanPicture) => `/api/plan-picture/${p.id}`;
+export const PlanImage = ({ src }: { src: string }) => <img className="plan-picture" src={src} alt="" draggable={false} />;
+
 export function Plan(p: TileProps) {
   const { snapshot } = useApp();
   return (
     <div className="plan-fit">
-      <div className={snapshot.channels ? 'plan' : 'plan small'}>
+      <div className={`plan${snapshot.channels ? '' : ' small'}${snapshot.picture?.shown ? ' pictured' : ''}`}>
+        {snapshot.picture?.shown && <PlanImage src={pictureUrl(snapshot.picture)} />}
         {snapshot.areas.map((a) => (
           <div key={a.id} className="area" style={{ left: pct(a.x, PLAN.w), top: pct(a.y, PLAN.h), width: pct(a.w, PLAN.w), height: pct(a.h, PLAN.h) }}>
             {p.pickArea?.(a) ? <button type="button" onClick={() => p.onArea(a)}>{a.name}: all</button> : <h2>{a.name}</h2>}

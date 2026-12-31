@@ -215,8 +215,27 @@ details .row { margin-top: 8px; flex-wrap: wrap; }
 .resize { position: absolute; z-index: 2; width: 30px; min-height: 30px; padding: 0; margin: -10px 0 0 -10px; border-radius: 50%; background: var(--orange); border: 3px solid var(--charcoal); cursor: nwse-resize; touch-action: none; }
 .picked, .tile.picked { outline: 3px solid var(--orange); outline-offset: 1px; }
 .tools { display: grid; gap: 10px; }
+.add-row [aria-pressed='true'] { border-color: var(--orange); box-shadow: 0 0 0 1px var(--orange); }
+.picture-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.picture-row .check { margin-right: 8px; }
+.draw-layer { position: absolute; inset: 0; z-index: 3; cursor: crosshair; touch-action: none; }
+/* A picture of the real floor plan sits at the back, faded so the TVs stand out. */
+.plan-picture { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: 14px; opacity: 0.6; pointer-events: none; user-select: none; }
+.plan.pictured { background: var(--charcoal); border-radius: 14px; }
+.plan.pictured .area { background: none; outline: 1px dashed var(--edge); }
+.plan.pictured .area h2 { padding: 0.2cqw 0.8cqw; margin-left: -0.8cqw; border-radius: 6px; background: var(--charcoal); }
+.plan.pictured .tile.off { background: rgb(11 12 15 / 0.85); }
+.cropper { display: grid; justify-items: center; padding: 14px; }
+.cropper > div { position: relative; }
+.crop-view { position: absolute; inset: 0; overflow: hidden; }
+.cropper canvas { display: block; width: 100%; height: 100%; }
+.crop { position: absolute; outline: 2px solid var(--orange); box-shadow: 0 0 0 100vmax rgb(0 0 0 / 0.6); pointer-events: none; }
+.cropper .resize { width: 34px; min-height: 34px; margin: -17px 0 0 -17px; }
+input[type='file'] { padding: 8px 12px; }
+input[type='file']::file-selector-button { font: inherit; font-weight: 600; margin-right: 12px; padding: 4px 12px; border: 1px solid var(--edge); border-radius: 8px; background: var(--raised); color: var(--text); }
 .add-row { display: flex; flex-wrap: wrap; gap: 8px; }
 .add-row button { padding: 0 12px; }
+.add-row a { display: inline-flex; align-items: center; min-height: 44px; padding: 0 12px; border: 1px solid var(--edge); border-radius: var(--radius); background: var(--raised); color: inherit; font-weight: 600; text-decoration: none; }
 .selected-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; min-height: 44px; }
 .selected-row input { flex: 1 1 200px; max-width: 320px; }
 .start-over { justify-self: start; }
@@ -231,7 +250,21 @@ span.fixture { pointer-events: none; }
 .fixture-door { background: none; border: 1px dashed #9298a4; }
 .fixture-door, .fixture-wall { overflow: visible; }
 .fixture-text { background: none; }
-.tablets { display: grid; gap: 12px; max-width: 560px; }
+.tablets, .address { display: grid; gap: 12px; max-width: 560px; }
+.address { margin-top: 28px; }
+.request { display: grid; gap: 14px; }
+.request form { display: grid; gap: 14px; }
+.request details { display: grid; gap: 8px; }
+.request details ol { list-style: decimal; padding-left: 1.4em; display: grid; gap: 6px; margin-top: 8px; }
+.request .needs { list-style: disc; padding-left: 1.2em; display: grid; gap: 6px; }
+.request footer { flex-wrap: wrap; }
+.request .button { display: grid; place-items: center; min-height: 44px; padding: 0 16px; border-radius: 10px; background: var(--orange); color: var(--charcoal); font-weight: 600; text-align: center; text-decoration: none; overflow-wrap: anywhere; }
+.request-steps { display: grid; gap: 6px; }
+.request-steps li { display: grid; grid-template-columns: 24px 1fr; gap: 8px; align-items: center; color: var(--muted); }
+.request-steps li[aria-current] { color: var(--text); font-weight: 600; }
+.request-steps .icon { color: var(--orange); }
+.request-steps .number { text-align: center; }
+.banner a { color: inherit; }
 
 /* Signing in */
 .gate { min-height: 100dvh; display: grid; place-items: center; padding: 24px 16px; background: url('/honeycomb.svg'), url('/honeycomb-accent.svg'), var(--charcoal); }

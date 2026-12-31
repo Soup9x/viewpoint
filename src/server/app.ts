@@ -24,6 +24,7 @@ import {
   type Preset,
   type PresetItem,
   type PresetSound,
+  type PlanPicture,
   type SessionInfo,
   type TabletRow,
   type TvLinkRow,
@@ -46,6 +47,7 @@ import {
 } from './auth.ts';
 import { AudioEngine } from './audio/engine.ts';
 import { audioRoutes } from './audio/routes.ts';
+import { consoleRoutes, isPhone } from './console.ts';
 import { getSetting, newId, setSetting, tx, writeLog, type Db } from './db.ts';
 import { DeviceProblem, NoAnswer } from './devices.ts';
 import { isLocalAddress } from './discover.ts';
@@ -55,7 +57,10 @@ import { UserError } from './errors.ts';
 import { Limiter } from './limiter.ts';
 import { Presets } from './presets.ts';
 import { scheduleRoutes, Schedules } from './schedules.ts';
+import { Monitor } from './monitor.ts';
+import { ServerLog } from './server-log.ts';
 import type { Certificates } from './tls.ts';
+import type { Trusted } from './trusted.ts';
 import type { Vault } from './vault.ts';
 
 export interface AppOptions {
@@ -67,11 +72,16 @@ export interface AppOptions {
   demo?: boolean;
   /** Serve HTTPS with these. */
   certificates?: Certificates;
+  /** Looks after a public certificate for a real domain name, used beside `certificates`. */
+  trusted?: Trusted;
   /** Something in front of Viewpoint already serves HTTPS. */
   behindHttps?: boolean;
   /** Encrypts two-step secrets. Without one, they only last until a restart. */
   vault?: Vault;
   logger?: boolean;
+  /** What the server console shows. Without them, it only knows what happened since this start. */
+  serverLog?: ServerLog;
+  monitor?: Monitor;
 }
 
 
@@ -86,6 +96,9 @@ const username = z
 const codeSchema = z.string().max(40);
 const permission = z.enum(ALL_PERMISSIONS as [Permission, ...Permission[]]);
 const coord = z.number().min(0).max(PLAN.w);
+
+/** Longest floor plan picture, as base64 text. The web app shrinks pictures well below this. */
+const MAX_PICTURE = 4 * 1024 * 1024;
 
 const changeSchema = z.object({
   screenId: id,
@@ -142,10 +155,16 @@ export async function buildApp(options: AppOptions) {
   const presets = new Presets(engine, audio);
   const schedules = new Schedules(db, engine, presets);
   const auth = new Auth(db, options.vault);
-  const { certificates } = options;
+  const { certificates, trusted } = options;
+  const serverLog = options.serverLog ?? new ServerLog();
+  const monitor = options.monitor ?? new Monitor({ engine, log: serverLog });
   const serverFactory: FastifyServerFactory<Server> = (handler) =>
     certificates
-      ? createHttpsServer({ key: certificates.key, cert: certificates.cert, minVersion: 'TLSv1.2', handshakeTimeout: 10_000 }, handler)
+      ? createHttpsServer({
+          key: certificates.key, cert: certificates.cert, minVersion: 'TLSv1.2', handshakeTimeout: 10_000,
+          // Visitors using the real name get the public certificate. Everyone else gets Viewpoint's own.
+          SNICallback: (host, done) => done(null, trusted?.contextFor(host)),
+        }, handler)
       : createHttpServer(handler);
   const app = fastify({ logger: options.logger ?? false, bodyLimit: 256 * 1024, serverFactory });
   const setupCode = randomBytes(4).toString('hex');
@@ -177,7 +196,9 @@ export async function buildApp(options: AppOptions) {
       return reply.status(err.statusCode).send({ code: 'invalid', message: 'That request was not valid.' });
     }
     req.log.error(err);
-    if (!options.logger) console.error(err);
+    // The route's pattern, not the address, which can hold ids.
+    serverLog.add('error', `${req.method} ${req.routeOptions.url ?? 'unknown page'} failed: ${err.message}`, err);
+    if (!options.logger) process.stderr.write(`${err.stack ?? err.message}\n`);
     return reply.status(500).send({ code: 'server', message: 'Something went wrong in Viewpoint. Try again.' });
   });
 
@@ -197,6 +218,11 @@ export async function buildApp(options: AppOptions) {
     if (req.method !== 'GET' && req.headers['x-viewpoint'] !== '1') {
       throw new UserError(403, 'forbidden', 'That request did not come from Viewpoint.');
     }
+  });
+
+  app.addHook('onResponse', async (req, reply) => {
+    if (reply.statusCode !== 401 || !req.routeOptions.url?.startsWith('/api/login')) return;
+    serverLog.add('warning', `Wrong sign-in from ${originOf(req).address}`);
   });
 
   const sessionHash = (req: FastifyRequest) => {
@@ -230,6 +256,7 @@ export async function buildApp(options: AppOptions) {
   // ---- Signing in ----
 
   app.get('/api/session', async (req): Promise<SessionInfo> => {
+    trusted?.visited(req.hostname);
     const hash = sessionHash(req);
     const { outside } = originOf(req);
     const actor = hash ? auth.actor(hash, false) : null;
@@ -250,7 +277,9 @@ export async function buildApp(options: AppOptions) {
           .prepare('SELECT id, name FROM users WHERE active = 1 AND pin_hash IS NOT NULL ORDER BY name')
           .all() as { id: string; name: string }[],
       },
-      certificate: certificates && !outside ? { fingerprint: certificates.fingerprint } : null,
+      certificate: certificates && !outside && !trusted?.covers(req.hostname) ? { fingerprint: certificates.fingerprint } : null,
+      trustedName: me && trusted ? trusted.liveName() : null,
+      addressProblem: me?.roleId === 'admin' ? (trusted?.warning() ?? null) : null,
     };
   });
 
@@ -436,6 +465,50 @@ export async function buildApp(options: AppOptions) {
       .send(certificates.ca);
   });
 
+  // ---- A real name with a certificate every device trusts ----
+
+  const certificateAdmin = (req: FastifyRequest) => {
+    const actor = ready(req);
+    adminOnly(actor);
+    withPassword(actor);
+    return actor;
+  };
+  const addressAdmin = (req: FastifyRequest) => {
+    const actor = certificateAdmin(req);
+    if (!trusted) throw new UserError(404, 'not_found', "This copy of Viewpoint doesn't look after its own certificates.");
+    return { actor, trusted };
+  };
+
+  /** Null in the demo and behind a reverse proxy, where there is nothing to set up. */
+  app.get('/api/trusted-address', async (req, reply) => {
+    certificateAdmin(req);
+    return reply.type('application/json').send(JSON.stringify(trusted?.view() ?? null));
+  });
+
+  app.post('/api/trusted-address', async (req) => {
+    const { actor, trusted } = addressAdmin(req);
+    const body = parse(
+      z.object({ name: z.string().max(300), method: z.enum(['cloudflare', 'manual']), token: z.string().trim().max(300).optional() }),
+      req.body,
+    );
+    const host = trusted.start(body.name, body.method, body.token);
+    writeLog(db, actor, `Requested a trusted certificate for ${host}`);
+    return trusted.view();
+  });
+
+  app.post('/api/trusted-address/check', async (req) => {
+    const { trusted } = addressAdmin(req);
+    await trusted.check(parse(z.object({ anyway: z.boolean().default(false) }), req.body).anyway);
+    return trusted.view();
+  });
+
+  app.delete('/api/trusted-address', async (req) => {
+    const { actor, trusted } = addressAdmin(req);
+    const host = trusted.remove();
+    if (host) writeLog(db, actor, `Removed the trusted address ${host}`);
+    return trusted.view();
+  });
+
   // ---- Live picture of every TV ----
 
   const streams = new Set<{ hash: string; raw: ServerResponse }>();
@@ -480,6 +553,7 @@ export async function buildApp(options: AppOptions) {
   });
 
   app.addHook('preClose', async () => {
+    monitor.close();
     clearInterval(heartbeat);
     if (queued) clearTimeout(queued);
     for (const stop of stopListening) stop();
@@ -832,11 +906,33 @@ export async function buildApp(options: AppOptions) {
     }
   };
 
+  /**
+   * The picture of the floor plan. Its details are kept apart from the picture itself, so that
+   * sending everyone a fresh view of the TVs never has to read it.
+   */
+  const savePicture = (picture: { shown: boolean; data?: string | undefined } | null) => {
+    if (!picture) {
+      db.exec("DELETE FROM settings WHERE key IN ('planPicture', 'planPictureData')");
+      return;
+    }
+    const old = JSON.parse(getSetting(db, 'planPicture') ?? 'null') as PlanPicture | null;
+    if (!picture.data && !old) throw new UserError(409, 'stale', 'Someone else removed the floor plan picture. Add it again.');
+    if (picture.data) setSetting(db, 'planPictureData', picture.data);
+    setSetting(db, 'planPicture', JSON.stringify({ id: picture.data ? newId('pic') : old!.id, shown: picture.shown }));
+  };
+
+  app.get<{ Params: { id: string } }>('/api/plan-picture/:id', async (req, reply) => {
+    const data = engine.pictureFor(ready(req))?.id === req.params.id ? getSetting(db, 'planPictureData') : null;
+    if (!data) throw new UserError(404, 'not_found', 'That picture is no longer there.');
+    return reply.header('Content-Type', 'image/jpeg').send(Buffer.from(data, 'base64'));
+  });
+
   /** Throws away the practice bar so the real one can be drawn. People and roles stay. */
   app.post('/api/layout/clear', async (req) => {
     const actor = ready(req, 'layout.edit');
     tx(db, () => {
       db.exec('DELETE FROM presets; DELETE FROM fixtures; DELETE FROM screens; DELETE FROM areas;');
+      savePicture(null);
       db.prepare('INSERT INTO areas VALUES (?, ?, 0, 0, ?, ?)').run(newId('a'), 'Main bar', PLAN.w, PLAN.h);
     });
     writeLog(db, actor, 'Cleared the floor plan and all TVs');
@@ -844,7 +940,7 @@ export async function buildApp(options: AppOptions) {
     return { ok: true };
   });
 
-  app.put('/api/layout', async (req) => {
+  app.put('/api/layout', { bodyLimit: MAX_PICTURE + 256 * 1024 }, async (req) => {
     const actor = ready(req, 'layout.edit');
     const body = parse(
       z.object({
@@ -864,6 +960,18 @@ export async function buildApp(options: AppOptions) {
             }),
           )
           .max(300)
+          .optional(),
+        /** Left out: the picture stays as it is. Null removes it. Without `data`, only `shown` changes. */
+        picture: z
+          .object({
+            shown: z.boolean(),
+            data: z
+              .base64('That picture could not be read.')
+              .max(MAX_PICTURE, 'That picture is too big.')
+              .startsWith('/9j/', 'The picture has to be a JPEG.')
+              .optional(),
+          })
+          .nullable()
           .optional(),
       }),
       req.body,
@@ -885,6 +993,7 @@ export async function buildApp(options: AppOptions) {
         const draw = db.prepare('INSERT INTO fixtures VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
         body.fixtures.forEach((f, i) => draw.run(f.id, f.kind, f.label, f.x, f.y, f.w, f.h, i));
       }
+      if (body.picture !== undefined) savePicture(body.picture);
       for (const row of db.prepare('SELECT id, name FROM areas').all() as { id: string; name: string }[]) {
         if (areaIds.has(row.id)) continue;
         if (db.prepare('SELECT 1 FROM screens WHERE area_id = ?').get(row.id)) {
@@ -1098,6 +1207,19 @@ export async function buildApp(options: AppOptions) {
     return { ok: true };
   });
 
+  // ---- Server console: admins only, on a computer ----
+
+  consoleRoutes(app, {
+    monitor,
+    log: serverLog,
+    guard: (req) => {
+      const actor = ready(req);
+      adminOnly(actor);
+      withPassword(actor);
+    },
+    openScreens: () => streams.size,
+  });
+
   // ---- Practice tools: only affect the simulated devices ----
 
   app.post<{ Params: { id: string } }>('/api/simulate/:id', async (req) => {
@@ -1114,6 +1236,7 @@ export async function buildApp(options: AppOptions) {
 
   if (options.webRoot && existsSync(options.webRoot)) {
     await app.register(fastifyStatic, { root: options.webRoot });
+    app.get('/console', (req, reply) => (isPhone(req) ? reply.redirect('/') : reply.sendFile('console.html')));
   }
   app.setNotFoundHandler((_req, reply) =>
     reply.status(404).send({ code: 'not_found', message: 'There is nothing here.' }),

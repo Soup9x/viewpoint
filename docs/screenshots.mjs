@@ -39,6 +39,22 @@ const signedIn = async (width, height) => {
 const tap = async (page, ...names) => {
   for (const n of names) await page.locator('.tile').filter({ hasText: n }).first().click();
 };
+/** A made-up floor plan on a wooden table, so no real one ever ends up here. */
+const samplePlan = (page) => page.evaluate(() => {
+  const c = document.createElement('canvas');
+  [c.width, c.height] = [1400, 1050];
+  const x = c.getContext('2d');
+  const line = (...p) => { x.beginPath(); x.moveTo(p[0], p[1]); x.lineTo(p[2], p[3]); x.stroke(); };
+  x.fillStyle = '#8a6f55'; x.fillRect(0, 0, 1400, 1050);
+  x.fillStyle = '#fbfaf6'; x.fillRect(90, 60, 1220, 920);
+  x.strokeStyle = x.fillStyle = '#222'; x.lineWidth = 9; x.strokeRect(140, 110, 1120, 820);
+  for (const p of [[830, 110, 830, 430], [830, 560, 830, 930], [140, 540, 560, 540], [700, 540, 1260, 540]]) line(...p);
+  x.lineWidth = 3; x.strokeRect(350, 300, 330, 45);
+  for (const at of [220, 400, 580]) x.strokeRect(at, 700, 90, 70);
+  for (const at of [930, 1050, 1170]) { x.beginPath(); x.arc(at, 740, 35, 0, 7); x.stroke(); }
+  x.font = '28px sans-serif'; x.fillText('BAR', 485, 333); x.fillText('DINING', 200, 890); x.fillText('PATIO', 1000, 890);
+  return c.toDataURL('image/png').split(',')[1];
+});
 const shot = async (page, name) => {
   await page.mouse.move(0, 0);
   await page.waitForTimeout(200);
@@ -57,6 +73,17 @@ try {
       await page.getByRole('button', { name: 'Edit layout' }).click();
       await page.locator('.fixture-bar').click();
       await shot(page, 'layout');
+      await page.getByRole('button', { name: '+ Picture' }).click();
+      await page.getByLabel('Choose a picture').setInputFiles({ name: 'plan.png', mimeType: 'image/png', buffer: Buffer.from(await samplePlan(page), 'base64') });
+      const view = await page.locator('.crop-view').boundingBox();
+      for (const [corner, x, y] of [['top left', 0.09, 0.095], ['bottom right', 0.91, 0.895]]) {
+        const from = await page.getByRole('button', { name: `Crop, ${corner} corner` }).boundingBox();
+        await page.mouse.move(from.x + 17, from.y + 17);
+        await page.mouse.down();
+        await page.mouse.move(view.x + x * view.width, view.y + y * view.height, { steps: 4 });
+        await page.mouse.up();
+      }
+      await shot(page, 'floor-plan-picture');
     })(),
     (async () => {
       const page = await signedIn(390, 780);

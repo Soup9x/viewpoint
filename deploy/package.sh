@@ -24,6 +24,9 @@ mkdir "$work/image/app/src"
 cp -r "$work/src/"{package.json,dist,node_modules} "$work/image/app/"
 cp -r "$work/src/src/"{server,shared} "$work/image/app/src/"
 
+# Lets the server console say which version this is, and compare it with GitHub.
+printf '{"version":"%s","commit":"%s","builtAt":"%s"}\n' "$version" "$(git rev-parse HEAD)" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$work/image/app/build.json"
+
 tar -C "$work/image" --owner=0 --group=0 --numeric-owner -czf "$work/app.tar.gz" Dockerfile app
 sum=$(sha256sum "$work/app.tar.gz" | cut -d' ' -f1)
 sed -e "s/@VERSION@/$version/" -e "s/@CHECKSUM@/$sum/" "$work/src/deploy/install.sh" >"$out"

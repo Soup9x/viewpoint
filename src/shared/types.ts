@@ -103,6 +103,13 @@ export interface Fixture {
   h: number;
 }
 
+/** Fetched from /api/plan-picture/:id. It has the plan's own shape, so it lines up with the TVs at any size. */
+export interface PlanPicture {
+  id: string;
+  /** False: only a guide to draw over in Setup. */
+  shown: boolean;
+}
+
 export interface Area {
   id: string;
   name: string;
@@ -267,6 +274,8 @@ export interface Snapshot {
   now: number;
   areas: Area[];
   fixtures: Fixture[];
+  /** A picture of the real floor plan, behind everything else. Only people who can edit the layout get a hidden one. */
+  picture: PlanPicture | null;
   screens: ScreenView[];
   presets: Preset[];
   catalog: Catalog;
@@ -335,6 +344,32 @@ export interface SessionInfo {
   tablet: { name: string; people: { id: string; name: string }[] } | null;
   /** Lets a device trust the certificate Viewpoint made for itself. Null when it isn't using one. */
   certificate: { fingerprint: string } | null;
+  /** The real name whose certificate works right now. Only for people who are signed in. */
+  trustedName: string | null;
+  /** Tells an admin that the trusted certificate needs attention before it runs out. */
+  addressProblem: string | null;
+}
+
+/** How Viewpoint proves to Let's Encrypt that the bar owns the name. */
+export type DnsMethod = 'cloudflare' | 'manual';
+
+/** A real domain name for Viewpoint, with a certificate every device already trusts. */
+export interface TrustedAddress {
+  name: string | null;
+  method: DnsMethod;
+  hasToken: boolean;
+  /** Talking to Let's Encrypt right now. */
+  working: boolean;
+  /** When the certificate for this name runs out. Null until there is one. */
+  validUntil: number | null;
+  renewFrom: number | null;
+  /** A device has opened Viewpoint at this name, so the network knows where to find it. */
+  opened: boolean;
+  /** This server's own address, for pointing the name at it. Null when it isn't clear which one it is. */
+  serverAddress: string | null;
+  /** The DNS record someone has to add by hand. */
+  record: { name: string; value: string } | null;
+  problem: string | null;
 }
 
 export interface UserRow {

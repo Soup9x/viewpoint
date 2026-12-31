@@ -7,12 +7,15 @@ import { buildApp } from './app.ts';
 import { AudioEngine } from './audio/engine.ts';
 import { Sonos } from './audio/sonos.ts';
 import { Auth, seedRoles } from './auth.ts';
-import { openDb } from './db.ts';
+import { openDb, writeLog } from './db.ts';
 import { Simulator } from './devices.ts';
 import { lan } from './drivers/index.ts';
 import { Engine } from './engine.ts';
+import { Monitor } from './monitor.ts';
 import { DEMO_PASSWORD, DEMO_PIN, seedDemo, seedSite } from './seed.ts';
-import { loadCertificates, secureFront } from './tls.ts';
+import { ServerLog } from './server-log.ts';
+import { buildingAddress, loadCertificates, secureFront } from './tls.ts';
+import { Trusted } from './trusted.ts';
 import { openVault } from './vault.ts';
 
 const { values: args } = parseArgs({
@@ -26,6 +29,11 @@ const { values: args } = parseArgs({
     port: { type: 'string', default: process.env.PORT ?? '8080' },
   },
 });
+
+// The demo forgets everything, so its log does too.
+const dataDir = args.demo ? undefined : dirname(process.env.VIEWPOINT_DB ?? 'data/viewpoint.db');
+const serverLog = new ServerLog(dataDir && join(dataDir, 'logs'));
+serverLog.capture();
 
 const dbFile = args.demo ? ':memory:' : (process.env.VIEWPOINT_DB ?? 'data/viewpoint.db');
 const db = openDb(dbFile);
@@ -44,19 +52,33 @@ const addresses = Object.values(networkInterfaces()).flatMap((list) => list ?? [
 const certificates = () =>
   loadCertificates(keys, [...(process.env.VIEWPOINT_HOSTS ?? '').split(','), hostname(), ...addresses.map((a) => a.address)]);
 const tls = encrypted ? certificates() : undefined;
+const trusted = tls && new Trusted({
+  dir: keys,
+  log: (what, ok) => writeLog(db, null, what, ok),
+  // In a container, only the installer knows the real address. It lists that one first.
+  serverAddress: buildingAddress([
+    ...(process.env.VIEWPOINT_HOSTS ?? '').split(','),
+    ...(process.env.VIEWPOINT_CONTAINER === '1' ? [] : addresses.map((a) => a.address)),
+  ]),
+});
 
 const vault = args.demo ? undefined : openVault(keys);
 const engine = new Engine(db, new Simulator(), { channels: args.channels, network: args.demo ? null : lan, ...(vault && { vault }) });
 // Demo speakers are pretend. Otherwise, only speakers an admin adds are ever contacted.
 const audio = new AudioEngine(db, { simulated: args.demo, sonos: new Sonos(db, vault) });
+const monitor = new Monitor({ engine, log: serverLog, ...(dataDir && { dataDir, dbFile }) });
+serverLog.started(monitor.build.version);
 const { app, auth, setupCode, schedules } = await buildApp({
   db,
   engine,
   audio,
+  serverLog,
+  monitor,
   demo: args.demo,
   webRoot: fileURLToPath(new URL('../../dist', import.meta.url)),
   behindHttps,
   ...(tls && { certificates: tls }),
+  ...(trusted && { trusted }),
   ...(vault && { vault }),
 });
 
@@ -98,6 +120,7 @@ if (front) {
       console.error(err);
     }
   }, 12 * 3600_000);
+  trusted?.watch();
 } else {
   await app.listen({ port, host });
 }
@@ -129,12 +152,14 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
     clearInterval(audioPoller);
     clearInterval(scheduler);
     clearInterval(renewer);
+    trusted?.close();
     front?.close();
     await app.close();
     await engine.idle();
     engine.close();
     await audio.idle();
     db.close();
+    serverLog.stopped();
     process.exit(0);
   });
 }
