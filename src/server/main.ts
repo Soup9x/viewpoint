@@ -9,6 +9,7 @@ import { Sonos } from './audio/sonos.ts';
 import { Auth, seedRoles } from './auth.ts';
 import { openDb } from './db.ts';
 import { Simulator } from './devices.ts';
+import { lan } from './drivers/index.ts';
 import { Engine } from './engine.ts';
 import { DEMO_PASSWORD, DEMO_PIN, seedDemo, seedSite } from './seed.ts';
 import { loadCertificates, secureFront } from './tls.ts';
@@ -44,8 +45,8 @@ const certificates = () =>
   loadCertificates(keys, [...(process.env.VIEWPOINT_HOSTS ?? '').split(','), hostname(), ...addresses.map((a) => a.address)]);
 const tls = encrypted ? certificates() : undefined;
 
-const engine = new Engine(db, new Simulator(), { channels: args.channels });
 const vault = args.demo ? undefined : openVault(keys);
+const engine = new Engine(db, new Simulator(), { channels: args.channels, network: args.demo ? null : lan, ...(vault && { vault }) });
 // Demo speakers are pretend. Otherwise, only speakers an admin adds are ever contacted.
 const audio = new AudioEngine(db, { simulated: args.demo, sonos: new Sonos(db, vault) });
 const { app, auth, setupCode } = await buildApp({
@@ -94,11 +95,13 @@ if (front) {
 }
 const scheme = tls ? 'https' : 'http';
 
+const { n: real } = db.prepare('SELECT (SELECT COUNT(*) FROM tv_links) + (SELECT COUNT(*) FROM ir_links) AS n').get() as { n: number };
+const running = `Viewpoint is running. ${real ? `Real TVs connected: ${real}.` : 'Every TV is simulated until you connect one in Setup.'}`;
 if (process.env.VIEWPOINT_CONTAINER === '1') {
   // Addresses in here belong to the container, so the installer prints the real one.
-  console.log('\nViewpoint is running with simulated TVs.');
+  console.log(`\n${running}`);
 } else {
-  console.log(`\nViewpoint is running with simulated TVs.\n\n  This computer:  ${scheme}://localhost:${port}`);
+  console.log(`\n${running}\n\n  This computer:  ${scheme}://localhost:${port}`);
   if (args.lan) {
     for (const net of addresses) {
       if (net.family === 'IPv4' && !net.internal) console.log(`  Same network:   ${scheme}://${net.address}:${port}`);
@@ -120,6 +123,7 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
     front?.close();
     await app.close();
     await engine.idle();
+    engine.close();
     await audio.idle();
     db.close();
     process.exit(0);

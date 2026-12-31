@@ -151,3 +151,25 @@ test('devices and areas can be edited, but not into a broken state', async () =>
   expect((await b.call('PUT', '/api/layout', layout)).body.code).toBe('in_use');
   expect((await b.state()).areas).toHaveLength(4);
 });
+
+test('someone limited to certain rooms can only manage people limited to those rooms', async () => {
+  const admin = await t.as('admin');
+  const { body: role } = await admin.call('POST', '/api/roles', { name: 'Room lead', rank: 40, permissions: ['screens.change', 'users.manage'], areaScoped: true });
+  await admin.call('POST', '/api/roles', { name: 'Roamer', rank: 5, permissions: ['screens.change'], areaScoped: false });
+  const roamer = (await admin.call('GET', '/api/users')).body.roles.find((r: { name: string }) => r.name === 'Roamer').id;
+  await admin.call('PATCH', `/api/users/${t.user('manager').id}`, { roleId: role.id, areaIds: ['dining'] });
+  const lead = await t.as('manager');
+  const add = (username: string, roleId: string, areaIds: string[]) => lead.call('POST', '/api/users', { ...person, username, roleId, areaIds });
+  expect((await add('a1', 'staff', ['dining'])).status).toBe(200);
+  expect((await add('a2', 'staff', ['dining', 'patio'])).status).toBe(403);
+  expect((await add('a3', roamer, [])).status).toBe(403);
+  const mine = `/api/users/${t.user('staff').id}`;
+  expect((await lead.call('PATCH', mine, { areaIds: ['patio'] })).status).toBe(403);
+  expect((await lead.call('PATCH', mine, { name: 'Dee D.' })).status).toBe(200);
+  // Resetting the password of someone who reaches further would be a way in.
+  await admin.call('PATCH', mine, { areaIds: ['dining', 'patio'] });
+  expect((await lead.call('PATCH', mine, { password: 'taken-over-123', areaIds: ['dining'] })).status).toBe(403);
+  expect((await lead.call('DELETE', `${mine}/two-step`)).status).toBe(403);
+  await admin.call('PATCH', mine, { areaIds: ['dining'] });
+  expect((await lead.call('DELETE', `${mine}/two-step`)).status).toBe(200);
+});
