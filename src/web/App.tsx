@@ -17,7 +17,7 @@ import { TwoStepManage, TwoStepSetup } from './TwoStep.tsx';
 import { Ctx, Dialog, Field, Icon, useAction, useCommands, type IconName } from './ui.tsx';
 
 type Page = 'tvs' | 'games' | 'presets' | 'sound' | 'activity' | 'people' | 'setup';
-const PAGES: { id: Page; label: string; icon: IconName; needs?: Permission }[] = [
+const PAGES: { id: Page; label: string; icon: IconName; needs?: Permission; phoneOnly?: boolean }[] = [
   { id: 'tvs', label: 'TVs', icon: 'tv' },
   { id: 'games', label: 'Games', icon: 'games' },
   { id: 'presets', label: 'Presets', icon: 'presets', needs: 'presets.use' },

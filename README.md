@@ -12,8 +12,8 @@ See your whole bar from above, tap a TV, and turn it on or off or switch its inp
 
 - **Shows your bar from above.** Draw the rooms, bar counter, tables and doors, then put each TV where it really hangs.
 - **Controls one TV or all of them.** Tap a few TVs, a room name or **Select all**, then pick power or an input. **Undo** takes back your last change.
-- **Turns the sound up and down.** Set the volume, mute, or pause the music for each set of speakers.
 - **Finds the game.** Pick a game and the TVs that should show it. Viewpoint switches them to DIRECTV and tells you which channel to set on the box. [It can't change the channel itself yet.](#find-a-game)
+- **Turns the sound up and down.** Set the volume, mute, or pause the music for each set of speakers.
 - **Saves your favorites.** Presets set many TVs in one tap, such as opening or closing.
 - **Gives everyone the right access.** You decide what each role can do, and the activity log shows who changed what.
 - **Keeps sign-ins safe.** Every connection is encrypted, and two-step sign-in is there for anyone who wants it. An admin can require it.

@@ -63,6 +63,10 @@ const { app, auth, setupCode } = await buildApp({
   ...(vault && { vault }),
 });
 
+const pollGames = () => games.poll().catch((err: unknown) => console.error(err));
+void pollGames();
+const gamesPoller = setInterval(pollGames, 60_000);
+
 let polling = false;
 const poller = setInterval(async () => {
   if (polling) return;
@@ -77,10 +81,6 @@ const poller = setInterval(async () => {
 }, 4000);
 
 const audioPoller = setInterval(() => audio.poll().catch((err: unknown) => console.error(err)), 1000);
-
-const pollGames = () => games.poll().catch((err: unknown) => console.error(err));
-void pollGames();
-const gamesPoller = setInterval(pollGames, 60_000);
 
 const port = Number(args.port);
 const host = args.lan ? '0.0.0.0' : '127.0.0.1';
@@ -122,9 +122,9 @@ if (args.demo) {
 
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   process.once(signal, async () => {
+    clearInterval(gamesPoller);
     clearInterval(poller);
     clearInterval(audioPoller);
-    clearInterval(gamesPoller);
     clearInterval(renewer);
     front?.close();
     await app.close();

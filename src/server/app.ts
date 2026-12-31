@@ -128,8 +128,8 @@ function parse<T extends z.ZodType>(schema: T, body: unknown): z.infer<T> {
 
 export async function buildApp(options: AppOptions) {
   const { db, engine } = options;
-  const audio = options.audio ?? new AudioEngine(db);
   const games = options.games ?? new Listings(db);
+  const audio = options.audio ?? new AudioEngine(db);
   const auth = new Auth(db, options.vault);
   const { certificates } = options;
   const serverFactory: FastifyServerFactory<Server> = (handler) =>
