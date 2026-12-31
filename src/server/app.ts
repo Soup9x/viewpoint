@@ -9,15 +9,22 @@ import { z } from 'zod';
 import {
   ALL_PERMISSIONS,
   FIXTURES,
+  IR_CODES,
   tileSize,
   type ScreenKind,
   type FixtureKind,
+  LINK_PROTOCOLS,
   PLAN,
+  type IrCodes,
+  type LinkProtocol,
   type LiveState,
+  type NearbyTv,
   type LogRow,
   type Permission,
+  type PlanPicture,
   type SessionInfo,
   type TabletRow,
+  type TvLinkRow,
   type UserRow,
 } from '../shared/types.ts';
 import {
@@ -37,13 +44,20 @@ import {
 } from './auth.ts';
 import { AudioEngine } from './audio/engine.ts';
 import { audioRoutes } from './audio/routes.ts';
+import { consoleRoutes, isPhone } from './console.ts';
 import { getSetting, newId, setSetting, tx, writeLog, type Db } from './db.ts';
+import { DeviceProblem, NoAnswer } from './devices.ts';
+import { isLocalAddress } from './discover.ts';
+import type { Paired } from './drivers/lan.ts';
 import type { Engine } from './engine.ts';
 import { Listings } from './games/listings.ts';
 import { gameRoutes } from './games/routes.ts';
 import { UserError } from './errors.ts';
 import { Limiter } from './limiter.ts';
+import { Monitor } from './monitor.ts';
+import { ServerLog } from './server-log.ts';
 import type { Certificates } from './tls.ts';
+import type { Trusted } from './trusted.ts';
 import type { Vault } from './vault.ts';
 
 export interface AppOptions {
@@ -57,11 +71,16 @@ export interface AppOptions {
   demo?: boolean;
   /** Serve HTTPS with these. */
   certificates?: Certificates;
+  /** Looks after a public certificate for a real domain name, used beside `certificates`. */
+  trusted?: Trusted;
   /** Something in front of Viewpoint already serves HTTPS. */
   behindHttps?: boolean;
   /** Encrypts two-step secrets. Without one, they only last until a restart. */
   vault?: Vault;
   logger?: boolean;
+  /** What the server console shows. Without them, it only knows what happened since this start. */
+  serverLog?: ServerLog;
+  monitor?: Monitor;
 }
 
 
@@ -76,6 +95,9 @@ const username = z
 const codeSchema = z.string().max(40);
 const permission = z.enum(ALL_PERMISSIONS as [Permission, ...Permission[]]);
 const coord = z.number().min(0).max(PLAN.w);
+
+/** Longest floor plan picture, as base64 text. The web app shrinks pictures well below this. */
+const MAX_PICTURE = 4 * 1024 * 1024;
 
 const changeSchema = z.object({
   screenId: id,
@@ -131,10 +153,16 @@ export async function buildApp(options: AppOptions) {
   const games = options.games ?? new Listings(db);
   const audio = options.audio ?? new AudioEngine(db);
   const auth = new Auth(db, options.vault);
-  const { certificates } = options;
+  const { certificates, trusted } = options;
+  const serverLog = options.serverLog ?? new ServerLog();
+  const monitor = options.monitor ?? new Monitor({ engine, log: serverLog });
   const serverFactory: FastifyServerFactory<Server> = (handler) =>
     certificates
-      ? createHttpsServer({ key: certificates.key, cert: certificates.cert, minVersion: 'TLSv1.2', handshakeTimeout: 10_000 }, handler)
+      ? createHttpsServer({
+          key: certificates.key, cert: certificates.cert, minVersion: 'TLSv1.2', handshakeTimeout: 10_000,
+          // Visitors using the real name get the public certificate. Everyone else gets Viewpoint's own.
+          SNICallback: (host, done) => done(null, trusted?.contextFor(host)),
+        }, handler)
       : createHttpServer(handler);
   const app = fastify({ logger: options.logger ?? false, bodyLimit: 256 * 1024, serverFactory });
   const setupCode = randomBytes(4).toString('hex');
@@ -166,7 +194,9 @@ export async function buildApp(options: AppOptions) {
       return reply.status(err.statusCode).send({ code: 'invalid', message: 'That request was not valid.' });
     }
     req.log.error(err);
-    if (!options.logger) console.error(err);
+    // The route's pattern, not the address, which can hold ids.
+    serverLog.add('error', `${req.method} ${req.routeOptions.url ?? 'unknown page'} failed: ${err.message}`, err);
+    if (!options.logger) process.stderr.write(`${err.stack ?? err.message}\n`);
     return reply.status(500).send({ code: 'server', message: 'Something went wrong in Viewpoint. Try again.' });
   });
 
@@ -186,6 +216,11 @@ export async function buildApp(options: AppOptions) {
     if (req.method !== 'GET' && req.headers['x-viewpoint'] !== '1') {
       throw new UserError(403, 'forbidden', 'That request did not come from Viewpoint.');
     }
+  });
+
+  app.addHook('onResponse', async (req, reply) => {
+    if (reply.statusCode !== 401 || !req.routeOptions.url?.startsWith('/api/login')) return;
+    serverLog.add('warning', `Wrong sign-in from ${originOf(req).address}`);
   });
 
   const sessionHash = (req: FastifyRequest) => {
@@ -219,6 +254,7 @@ export async function buildApp(options: AppOptions) {
   // ---- Signing in ----
 
   app.get('/api/session', async (req): Promise<SessionInfo> => {
+    trusted?.visited(req.hostname);
     const hash = sessionHash(req);
     const { outside } = originOf(req);
     const actor = hash ? auth.actor(hash, false) : null;
@@ -239,7 +275,9 @@ export async function buildApp(options: AppOptions) {
           .prepare('SELECT id, name FROM users WHERE active = 1 AND pin_hash IS NOT NULL ORDER BY name')
           .all() as { id: string; name: string }[],
       },
-      certificate: certificates && !outside ? { fingerprint: certificates.fingerprint } : null,
+      certificate: certificates && !outside && !trusted?.covers(req.hostname) ? { fingerprint: certificates.fingerprint } : null,
+      trustedName: me && trusted ? trusted.liveName() : null,
+      addressProblem: me?.roleId === 'admin' ? (trusted?.warning() ?? null) : null,
     };
   });
 
@@ -425,6 +463,50 @@ export async function buildApp(options: AppOptions) {
       .send(certificates.ca);
   });
 
+  // ---- A real name with a certificate every device trusts ----
+
+  const certificateAdmin = (req: FastifyRequest) => {
+    const actor = ready(req);
+    adminOnly(actor);
+    withPassword(actor);
+    return actor;
+  };
+  const addressAdmin = (req: FastifyRequest) => {
+    const actor = certificateAdmin(req);
+    if (!trusted) throw new UserError(404, 'not_found', "This copy of Viewpoint doesn't look after its own certificates.");
+    return { actor, trusted };
+  };
+
+  /** Null in the demo and behind a reverse proxy, where there is nothing to set up. */
+  app.get('/api/trusted-address', async (req, reply) => {
+    certificateAdmin(req);
+    return reply.type('application/json').send(JSON.stringify(trusted?.view() ?? null));
+  });
+
+  app.post('/api/trusted-address', async (req) => {
+    const { actor, trusted } = addressAdmin(req);
+    const body = parse(
+      z.object({ name: z.string().max(300), method: z.enum(['cloudflare', 'manual']), token: z.string().trim().max(300).optional() }),
+      req.body,
+    );
+    const host = trusted.start(body.name, body.method, body.token);
+    writeLog(db, actor, `Requested a trusted certificate for ${host}`);
+    return trusted.view();
+  });
+
+  app.post('/api/trusted-address/check', async (req) => {
+    const { trusted } = addressAdmin(req);
+    await trusted.check(parse(z.object({ anyway: z.boolean().default(false) }), req.body).anyway);
+    return trusted.view();
+  });
+
+  app.delete('/api/trusted-address', async (req) => {
+    const { actor, trusted } = addressAdmin(req);
+    const host = trusted.remove();
+    if (host) writeLog(db, actor, `Removed the trusted address ${host}`);
+    return trusted.view();
+  });
+
   // ---- Live picture of every TV ----
 
   const streams = new Set<{ hash: string; raw: ServerResponse }>();
@@ -469,6 +551,7 @@ export async function buildApp(options: AppOptions) {
   });
 
   app.addHook('preClose', async () => {
+    monitor.close();
     clearInterval(heartbeat);
     if (queued) clearTimeout(queued);
     for (const stop of stopListening) stop();
@@ -564,10 +647,19 @@ export async function buildApp(options: AppOptions) {
   // ---- People and roles ----
 
   /** Stops people from handing out, or taking over, more access than they have. */
-  function checkReach(actor: Actor, target: UserRecord | null, next: { roleId: string; grants: Permission[]; denies: Permission[] } | null) {
+  function checkReach(actor: Actor, target: UserRecord | null, next: { roleId: string; areaIds: string[]; grants: Permission[]; denies: Permission[] } | null) {
     if (actor.permissions.includes('roles.manage')) return;
     if (target && getRole(db, target.role_id).rank >= actor.rank) {
       throw new UserError(403, 'forbidden', 'You can only manage people in roles below yours.');
+    }
+    // Someone limited to certain rooms can't manage, or create, anyone who reaches further.
+    const beyond = (roleId: string, areaIds: string[]) => {
+      if (actor.areaIds === null) return false;
+      const rooms = (db.prepare('SELECT id FROM areas').all() as { id: string }[]).map((a) => a.id);
+      return !getRole(db, roleId).areaScoped || areaIds.some((a) => rooms.includes(a) && !actor.areaIds!.includes(a));
+    };
+    if ((target && beyond(target.role_id, JSON.parse(target.area_ids) as string[])) || (next && beyond(next.roleId, next.areaIds))) {
+      throw new UserError(403, 'forbidden', 'You can only manage people who are limited to your own rooms.');
     }
     if (!next) return;
     const role = getRole(db, next.roleId);
@@ -630,6 +722,7 @@ export async function buildApp(options: AppOptions) {
     const target = findUser(req.params.id);
     const next = {
       roleId: body.roleId ?? target.role_id,
+      areaIds: body.areaIds ?? (JSON.parse(target.area_ids) as string[]),
       grants: body.grants ?? (JSON.parse(target.grants) as Permission[]),
       denies: body.denies ?? (JSON.parse(target.denies) as Permission[]),
     };
@@ -782,11 +875,33 @@ export async function buildApp(options: AppOptions) {
     }
   };
 
+  /**
+   * The picture of the floor plan. Its details are kept apart from the picture itself, so that
+   * sending everyone a fresh view of the TVs never has to read it.
+   */
+  const savePicture = (picture: { shown: boolean; data?: string | undefined } | null) => {
+    if (!picture) {
+      db.exec("DELETE FROM settings WHERE key IN ('planPicture', 'planPictureData')");
+      return;
+    }
+    const old = JSON.parse(getSetting(db, 'planPicture') ?? 'null') as PlanPicture | null;
+    if (!picture.data && !old) throw new UserError(409, 'stale', 'Someone else removed the floor plan picture. Add it again.');
+    if (picture.data) setSetting(db, 'planPictureData', picture.data);
+    setSetting(db, 'planPicture', JSON.stringify({ id: picture.data ? newId('pic') : old!.id, shown: picture.shown }));
+  };
+
+  app.get<{ Params: { id: string } }>('/api/plan-picture/:id', async (req, reply) => {
+    const data = engine.pictureFor(ready(req))?.id === req.params.id ? getSetting(db, 'planPictureData') : null;
+    if (!data) throw new UserError(404, 'not_found', 'That picture is no longer there.');
+    return reply.header('Content-Type', 'image/jpeg').send(Buffer.from(data, 'base64'));
+  });
+
   /** Throws away the practice bar so the real one can be drawn. People and roles stay. */
   app.post('/api/layout/clear', async (req) => {
     const actor = ready(req, 'layout.edit');
     tx(db, () => {
       db.exec('DELETE FROM presets; DELETE FROM fixtures; DELETE FROM screens; DELETE FROM areas;');
+      savePicture(null);
       db.prepare('INSERT INTO areas VALUES (?, ?, 0, 0, ?, ?)').run(newId('a'), 'Main bar', PLAN.w, PLAN.h);
     });
     writeLog(db, actor, 'Cleared the floor plan and all TVs');
@@ -794,7 +909,7 @@ export async function buildApp(options: AppOptions) {
     return { ok: true };
   });
 
-  app.put('/api/layout', async (req) => {
+  app.put('/api/layout', { bodyLimit: MAX_PICTURE + 256 * 1024 }, async (req) => {
     const actor = ready(req, 'layout.edit');
     const body = parse(
       z.object({
@@ -814,6 +929,18 @@ export async function buildApp(options: AppOptions) {
             }),
           )
           .max(300)
+          .optional(),
+        /** Left out: the picture stays as it is. Null removes it. Without `data`, only `shown` changes. */
+        picture: z
+          .object({
+            shown: z.boolean(),
+            data: z
+              .base64('That picture could not be read.')
+              .max(MAX_PICTURE, 'That picture is too big.')
+              .startsWith('/9j/', 'The picture has to be a JPEG.')
+              .optional(),
+          })
+          .nullable()
           .optional(),
       }),
       req.body,
@@ -835,6 +962,7 @@ export async function buildApp(options: AppOptions) {
         const draw = db.prepare('INSERT INTO fixtures VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
         body.fixtures.forEach((f, i) => draw.run(f.id, f.kind, f.label, f.x, f.y, f.w, f.h, i));
       }
+      if (body.picture !== undefined) savePicture(body.picture);
       for (const row of db.prepare('SELECT id, name FROM areas').all() as { id: string; name: string }[]) {
         if (areaIds.has(row.id)) continue;
         if (db.prepare('SELECT 1 FROM screens WHERE area_id = ?').get(row.id)) {
@@ -912,12 +1040,161 @@ export async function buildApp(options: AppOptions) {
     return { ok: true };
   });
 
+  // ---- Connecting real TVs ----
+
+  app.get('/api/tv-links', async (req): Promise<TvLinkRow[]> => {
+    ready(req, 'layout.edit');
+    const rows = db.prepare('SELECT tv_id, protocol, host, macs, model FROM tv_links').all() as {
+      tv_id: string; protocol: LinkProtocol; host: string; macs: string; model: string;
+    }[];
+    const ir = db.prepare('SELECT tv_id, codes, host, output FROM ir_links').all() as {
+      tv_id: string; codes: IrCodes; host: string; output: number;
+    }[];
+    return [
+      ...rows.map((r) => ({ tvId: r.tv_id, protocol: r.protocol, host: r.host, output: null, codes: null, model: r.model, canWake: r.macs !== '[]' })),
+      ...ir.map((r) => ({ tvId: r.tv_id, protocol: 'ir' as const, host: r.host, output: r.output, codes: r.codes, model: `${IR_CODES[r.codes]} by infrared`, canWake: true })),
+    ];
+  });
+
+  const localHost = (what: string) => z.string().trim().refine(isLocalAddress, `Enter the ${what}'s address on your network, such as 192.168.1.50.`);
+  const needNetwork = () => {
+    if (!engine.network) throw new UserError(409, 'demo', 'The demo only has pretend TVs. Install Viewpoint to connect real ones.');
+    return engine.network;
+  };
+  const needTv = (tvId: string) => {
+    const tv = db.prepare('SELECT screens.name FROM tvs JOIN screens ON screens.id = tvs.screen_id WHERE tvs.id = ?').get(tvId) as { name: string } | undefined;
+    if (!tv) throw new UserError(404, 'not_found', 'That TV no longer exists.');
+    return tv;
+  };
+
+  /** Looks for real TVs, so nobody has to type an address. Takes a few seconds. */
+  app.post('/api/tv-links/search', async (req): Promise<NearbyTv[]> => {
+    ready(req, 'layout.edit');
+    const network = needNetwork();
+    const linked = db.prepare('SELECT host FROM tv_links').all() as { host: string }[];
+    return network.find(new Set(linked.map((l) => l.host)));
+  });
+
+  /** Can take two minutes with an LG TV, while it waits for someone to allow it on the screen. */
+  app.post<{ Params: { id: string } }>('/api/tvs/:id/link', async (req) => {
+    ready(req, 'layout.edit');
+    const { protocol, host, code } = parse(
+      z.object({
+        protocol: z.enum(Object.keys(LINK_PROTOCOLS) as [LinkProtocol, ...LinkProtocol[]]),
+        host: localHost('TV'),
+        code: z.string().trim().max(64).default(''),
+      }),
+      req.body,
+    );
+    const network = needNetwork();
+    if (protocol === 'sony' && !/^[\x21-\x7e]+$/.test(code)) throw new UserError(400, 'invalid', 'Enter the Pre-Shared Key you set on the TV.');
+    if (protocol === 'samsung' && !/^(\d{4,8})?$/.test(code)) throw new UserError(400, 'invalid', 'The PIN is 4 to 8 digits. Leave it empty if the display has none.');
+    const check = () => {
+      const tv = needTv(req.params.id);
+      if (db.prepare('SELECT 1 FROM tv_links WHERE host = ? AND tv_id <> ?').get(host, req.params.id)) {
+        throw new UserError(409, 'taken', 'Another TV is already connected at that address.');
+      }
+      return tv;
+    };
+    check();
+    let paired: Paired;
+    try {
+      paired = await network.pair(protocol, host, code);
+    } catch (err) {
+      if (err instanceof DeviceProblem) throw new UserError(409, 'tv_problem', `The TV ${err.message}.`);
+      if (err instanceof NoAnswer) {
+        throw new UserError(409, 'no_answer', `Nothing answered as ${LINK_PROTOCOLS[protocol]} at ${host}. Check that the TV is on, the address is right and network control is turned on in its settings.`);
+      }
+      throw err;
+    }
+    // Minutes may have passed, so check again that this is still allowed and still makes sense.
+    const actor = ready(req, 'layout.edit');
+    const tv = check();
+    tx(db, () => {
+      db.prepare(
+        `INSERT INTO tv_links VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(tv_id) DO UPDATE SET protocol = excluded.protocol, host = excluded.host, secret = excluded.secret, macs = excluded.macs, model = excluded.model`,
+      ).run(req.params.id, protocol, host, engine.sealTvSecret(req.params.id, paired.secret), JSON.stringify(paired.macs), paired.model.slice(0, 80));
+      db.prepare('DELETE FROM ir_links WHERE tv_id = ?').run(req.params.id);
+      db.prepare("UPDATE tvs SET control = 'network' WHERE id = ?").run(req.params.id);
+    });
+    writeLog(db, actor, `Connected a real TV to ${tv.name}`);
+    engine.reload();
+    await engine.poll();
+    return { model: paired.model, canWake: paired.macs.length > 0 };
+  });
+
+  app.post<{ Params: { id: string } }>('/api/tvs/:id/infrared', async (req) => {
+    ready(req, 'layout.edit');
+    const { codes, host, output, on } = parse(
+      z.object({
+        codes: z.enum(Object.keys(IR_CODES) as [IrCodes, ...IrCodes[]]),
+        host: localHost('infrared sender'),
+        output: z.number().int().min(1).max(3),
+        /** Infrared can't ask the TV, so a person says whether it's on. */
+        on: z.boolean(),
+      }),
+      req.body,
+    );
+    const network = needNetwork();
+    const check = () => {
+      const tv = needTv(req.params.id);
+      if (db.prepare('SELECT 1 FROM ir_links WHERE host = ? AND output = ? AND tv_id <> ?').get(host, output, req.params.id)) {
+        throw new UserError(409, 'taken', 'Another TV already uses that output.');
+      }
+      return tv;
+    };
+    check();
+    try {
+      await network.checkGateway(host);
+    } catch (err) {
+      if (err instanceof DeviceProblem) throw new UserError(409, 'no_answer', `The infrared sender at ${host} ${err.message}. Check its power, address and cable.`);
+      throw err;
+    }
+    const actor = ready(req, 'layout.edit');
+    const tv = check();
+    tx(db, () => {
+      db.prepare('DELETE FROM tv_links WHERE tv_id = ?').run(req.params.id);
+      db.prepare(
+        `INSERT INTO ir_links VALUES (?, ?, ?, ?)
+         ON CONFLICT(tv_id) DO UPDATE SET codes = excluded.codes, host = excluded.host, output = excluded.output`,
+      ).run(req.params.id, codes, host, output);
+      // Nobody knows the input until Viewpoint has picked one.
+      db.prepare("UPDATE tvs SET control = 'ir', power = ?, input = 0 WHERE id = ?").run(on ? 1 : 0, req.params.id);
+    });
+    writeLog(db, actor, `Connected a real TV to ${tv.name} by infrared`);
+    engine.reload();
+    return { ok: true };
+  });
+
+  app.delete<{ Params: { id: string } }>('/api/tvs/:id/link', async (req) => {
+    const actor = ready(req, 'layout.edit');
+    const removed = ['tv_links', 'ir_links'].map((table) => db.prepare(`DELETE FROM ${table} WHERE tv_id = ?`).run(req.params.id).changes);
+    if (!removed.some(Boolean)) throw new UserError(404, 'not_found', "That TV isn't connected.");
+    writeLog(db, actor, 'Disconnected a real TV');
+    engine.reload();
+    return { ok: true };
+  });
+
+  // ---- Server console: admins only, on a computer ----
+
+  consoleRoutes(app, {
+    monitor,
+    log: serverLog,
+    guard: (req) => {
+      const actor = ready(req);
+      adminOnly(actor);
+      withPassword(actor);
+    },
+    openScreens: () => streams.size,
+  });
+
   // ---- Practice tools: only affect the simulated devices ----
 
   app.post<{ Params: { id: string } }>('/api/simulate/:id', async (req) => {
     ready(req, 'layout.edit');
     const body = parse(z.object({ action: z.enum(['offline', 'online', 'remote-power']) }), req.body);
-    if (!engine.hasDevice(req.params.id)) throw new UserError(404, 'not_found', 'That device no longer exists.');
+    if (!engine.isSimulated(req.params.id)) throw new UserError(404, 'not_found', 'Practice only works on pretend TVs.');
     if (body.action === 'remote-power') engine.sim.pressRemotePower(req.params.id);
     else engine.sim.setOffline(req.params.id, body.action === 'offline');
     await engine.poll();
@@ -928,6 +1205,7 @@ export async function buildApp(options: AppOptions) {
 
   if (options.webRoot && existsSync(options.webRoot)) {
     await app.register(fastifyStatic, { root: options.webRoot });
+    app.get('/console', (req, reply) => (isPhone(req) ? reply.redirect('/') : reply.sendFile('console.html')));
   }
   app.setNotFoundHandler((_req, reply) =>
     reply.status(404).send({ code: 'not_found', message: 'There is nothing here.' }),

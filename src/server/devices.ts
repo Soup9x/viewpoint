@@ -1,14 +1,23 @@
 import type { Control } from '../shared/types.ts';
 
 /**
- * The only two things the rest of Viewpoint knows about hardware. Phase 2 adds
- * one real driver per brand behind these same interfaces.
+ * The only two things the rest of Viewpoint knows about hardware. The simulator
+ * below and the real TVs in `drivers/` both sit behind them.
  */
 export interface TvDriver {
   setPower(on: boolean): Promise<void>;
   setInput(input: number): Promise<void>;
   /** Null means the device can't report back, as with IR. */
-  read(): Promise<{ power: boolean; input: number } | null>;
+  read(): Promise<TvReading | null>;
+  close?(): void;
+}
+
+export interface TvReading {
+  power: boolean;
+  /** The HDMI port, 0 for anything else, or null when a TV that is off doesn't say. */
+  input: number | null;
+  /** False when the TV went quiet after we turned it off, so "off" is only the last thing sent. */
+  sure?: boolean;
 }
 
 export interface BoxDriver {
@@ -21,6 +30,9 @@ export class NoAnswer extends Error {
     super('No answer');
   }
 }
+
+/** The device answered but something else is wrong. The message follows its name, as in "Bar 1 didn't turn on". */
+export class DeviceProblem extends Error {}
 
 /** Pretend hardware with realistic delays, one-way IR and devices that drop offline. */
 export class Simulator {

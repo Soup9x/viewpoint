@@ -8,6 +8,7 @@ import {
   type Catalog,
   type Change,
   type Fixture,
+  type PlanPicture,
   type ScreenView,
 } from '../shared/types.ts';
 import { clock, Icon, SourceTag, useApp } from './ui.tsx';
@@ -71,22 +72,29 @@ const channelsIn = (catalog: Catalog): Pick[] =>
     options: [{ kind: 'directv', contentId: c.id, label: '' }],
   }));
 
+/** A few words for a tile. The full story is in the panel. */
+function trouble(s: ScreenView): string | null {
+  if (s.error && !s.error.startsWith('No answer')) return 'Check this TV';
+  return s.error || s.tvs.some((t) => !t.online) ? 'No answer' : null;
+}
+
 /** What a tile says, in the order staff need it. */
 function describe(s: ScreenView) {
   const box = activeBox(s);
-  if (!isOn(s)) return { title: 'Off', detail: '', alert: s.error };
-  if (!box) return { title: 'No source', detail: '', alert: s.error };
-  if (box.kind === 'roku') return { title: 'Roku', detail: 'Pick with remote', alert: s.error };
-  const alert = s.error ?? (box.playing?.ended ? 'Event ended' : null);
+  if (!isOn(s)) return { title: 'Off', detail: '', alert: trouble(s) };
+  if (!box) return { title: 'No source', detail: '', alert: trouble(s) };
+  if (box.kind === 'roku') return { title: 'Roku', detail: 'Pick with remote', alert: trouble(s) };
+  const alert = trouble(s) ?? (box.playing?.ended ? 'Event ended' : null);
   return { title: box.playing?.title ?? `Pick an ${BOX_LABEL[box.kind]} event`, detail: box.playing?.detail ?? '', alert };
 }
 
 /** With inputs only, Viewpoint knows which box a TV shows but not what's playing on it. */
 function describeInput(s: ScreenView) {
   const box = activeBox(s);
-  if (!isOn(s)) return { title: 'Off', detail: '', alert: s.error };
-  if (!box) return { title: 'Another input', detail: '', alert: s.error };
-  return { title: BOX_LABEL[box.kind], detail: `HDMI ${box.input}`, alert: s.error };
+  const alert = trouble(s);
+  if (!isOn(s)) return { title: 'Off', detail: '', alert };
+  if (!box) return { title: 'Another input', detail: '', alert };
+  return { title: BOX_LABEL[box.kind], detail: `HDMI ${box.input}`, alert };
 }
 
 export function Channels({ view }: { view: 'tvs' | 'games' }) {
@@ -210,13 +218,14 @@ function Tile({ screen: s, style, ...p }: TileProps & { screen: ScreenView; styl
       <span className="tile-foot">
         {reason ? reason
           : s.busy ? 'Sending'
-          : alert ? <><Icon name="alert" size={14} />{s.error ? 'No answer' : alert}</>
+          : alert ? <><Icon name="alert" size={14} />{alert}</>
           : <>
               <span className="tile-detail">{detail}</span>
+              {!snapshot.simulated && s.tvs.some((t) => t.simulated) && <span className="practice">Practice</span>}
               {s.kind === 'group' && <span>{onCount} of {s.tvs.length} on</span>}
             </>}
       </span>
-      {on && !reason && !s.busy && !alert && isGuess(s) && <span className="guess">Last sent</span>}
+      {!reason && !s.busy && !alert && (on ? isGuess(s) : s.tvs.some((t) => !t.sure)) && <span className="guess">Last sent</span>}
     </button>
   );
 }
@@ -229,11 +238,15 @@ export const FixtureShape = ({ f }: { f: Fixture }) => (
   </span>
 );
 
+export const pictureUrl = (p: PlanPicture) => `/api/plan-picture/${p.id}`;
+export const PlanImage = ({ src }: { src: string }) => <img className="plan-picture" src={src} alt="" draggable={false} />;
+
 export function Plan(p: TileProps) {
   const { snapshot } = useApp();
   return (
     <div className="plan-fit">
-      <div className={snapshot.channels ? 'plan' : 'plan small'}>
+      <div className={`plan${snapshot.channels ? '' : ' small'}${snapshot.picture?.shown ? ' pictured' : ''}`}>
+        {snapshot.picture?.shown && <PlanImage src={pictureUrl(snapshot.picture)} />}
         {snapshot.areas.map((a) => (
           <div key={a.id} className="area" style={{ left: pct(a.x, PLAN.w), top: pct(a.y, PLAN.h), width: pct(a.w, PLAN.w), height: pct(a.h, PLAN.h) }}>
             {p.pickArea?.(a) ? <button type="button" onClick={() => p.onArea(a)}>{a.name}: all</button> : <h2>{a.name}</h2>}
