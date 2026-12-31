@@ -441,6 +441,8 @@ export interface AudioZoneView {
 export interface LiveState extends Snapshot {
   audio: AudioZoneView[];
   audioSimulated: boolean;
+  /** Game listings are connected, or made up in the demo. */
+  gamesOn: boolean;
 }
 
 export interface AudioChange {
@@ -476,4 +478,34 @@ export interface SonosStatus {
   connected: boolean;
   clientId: string;
   redirectUri: string;
+}
+
+/** A TV channel that has a game. */
+export interface GameChannel {
+  name: string;
+  /** Its DIRECTV number, such as "206" or "663-3". Null when Viewpoint doesn't know one. */
+  number: string | null;
+}
+
+export interface Game {
+  id: string;
+  title: string;
+  sport: string;
+  /** Listings don't say when a game ends. */
+  startsAt: number;
+  channels: GameChannel[];
+}
+
+export interface GamesView {
+  source: 'live' | 'sample' | 'off';
+  games: Game[];
+  updatedAt: number | null;
+  /** Why the newest try failed. The games are from `updatedAt`. */
+  problem: string | null;
+}
+
+export interface GameSettings {
+  connected: boolean;
+  sample: boolean;
+  channels: GameChannel[];
 }

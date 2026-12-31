@@ -53,6 +53,8 @@ import { DeviceProblem, NoAnswer } from './devices.ts';
 import { isLocalAddress } from './discover.ts';
 import type { Paired } from './drivers/lan.ts';
 import type { Engine } from './engine.ts';
+import { Listings } from './games/listings.ts';
+import { gameRoutes } from './games/routes.ts';
 import { UserError } from './errors.ts';
 import { Limiter } from './limiter.ts';
 import { Presets } from './presets.ts';
@@ -68,6 +70,8 @@ export interface AppOptions {
   engine: Engine;
   /** Left out: simulated speakers, so nothing real is contacted. */
   audio?: AudioEngine;
+  /** Left out: no game listings, so nothing is contacted. */
+  games?: Listings;
   webRoot?: string;
   demo?: boolean;
   /** Serve HTTPS with these. */
@@ -151,6 +155,7 @@ function parse<T extends z.ZodType>(schema: T, body: unknown): z.infer<T> {
 
 export async function buildApp(options: AppOptions) {
   const { db, engine } = options;
+  const games = options.games ?? new Listings(db);
   const audio = options.audio ?? new AudioEngine(db);
   const presets = new Presets(engine, audio);
   const schedules = new Schedules(db, engine, presets);
@@ -512,7 +517,7 @@ export async function buildApp(options: AppOptions) {
   // ---- Live picture of every TV ----
 
   const streams = new Set<{ hash: string; raw: ServerResponse }>();
-  const live = (actor: Actor): LiveState => ({ ...engine.snapshot(actor), audio: audio.view(actor), audioSimulated: audio.simulated });
+  const live = (actor: Actor): LiveState => ({ ...engine.snapshot(actor), audio: audio.view(actor), audioSimulated: audio.simulated, gamesOn: games.on });
   const push = (stream: { hash: string; raw: ServerResponse }) => {
     const actor = auth.actor(stream.hash, false);
     if (!actor || actor.mustChangePassword || actor.mustSetUpTwoStep) {
@@ -563,6 +568,8 @@ export async function buildApp(options: AppOptions) {
   app.get('/api/state', async (req) => live(ready(req)));
 
   audioRoutes(app, { db, audio, ready, parse });
+
+  gameRoutes(app, { db, games, ready, parse, changed: pushSoon });
 
   // ---- Changing TVs ----
 

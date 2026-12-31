@@ -5,7 +5,7 @@ import { signIn, tile } from './helpers.ts';
 test.use({ baseURL: 'http://localhost:8124' });
 
 const openGames = async (page: Page, isPhone: boolean) => {
-  if (isPhone) await page.getByRole('link', { name: 'On now' }).click();
+  if (isPhone) await page.getByRole('link', { name: 'Games' }).click();
 };
 
 test('put a game on two TVs, then undo it', async ({ page }, info) => {

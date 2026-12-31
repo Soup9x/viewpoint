@@ -11,6 +11,7 @@ import { openDb, writeLog } from './db.ts';
 import { Simulator } from './devices.ts';
 import { lan } from './drivers/index.ts';
 import { Engine } from './engine.ts';
+import { Listings } from './games/listings.ts';
 import { Monitor } from './monitor.ts';
 import { DEMO_PASSWORD, DEMO_PIN, seedDemo, seedSite } from './seed.ts';
 import { ServerLog } from './server-log.ts';
@@ -66,12 +67,15 @@ const vault = args.demo ? undefined : openVault(keys);
 const engine = new Engine(db, new Simulator(), { channels: args.channels, network: args.demo ? null : lan, ...(vault && { vault }) });
 // Demo speakers are pretend. Otherwise, only speakers an admin adds are ever contacted.
 const audio = new AudioEngine(db, { simulated: args.demo, sonos: new Sonos(db, vault) });
+// Asks the listings service for games only after an admin adds a key. The demo's games are made up.
+const games = new Listings(db, { sample: args.demo, ...(vault && { vault }) });
 const monitor = new Monitor({ engine, log: serverLog, ...(dataDir && { dataDir, dbFile }) });
 serverLog.started(monitor.build.version);
 const { app, auth, setupCode, schedules } = await buildApp({
   db,
   engine,
   audio,
+  games,
   serverLog,
   monitor,
   demo: args.demo,
@@ -81,6 +85,10 @@ const { app, auth, setupCode, schedules } = await buildApp({
   ...(trusted && { trusted }),
   ...(vault && { vault }),
 });
+
+const pollGames = () => games.poll().catch((err: unknown) => console.error(err));
+void pollGames();
+const gamesPoller = setInterval(pollGames, 60_000);
 
 let polling = false;
 const poller = setInterval(async () => {
@@ -148,6 +156,7 @@ if (args.demo) {
 
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   process.once(signal, async () => {
+    clearInterval(gamesPoller);
     clearInterval(poller);
     clearInterval(audioPoller);
     clearInterval(scheduler);

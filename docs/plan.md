@@ -28,6 +28,25 @@ Known gaps:
 
 UniFi Play can't be controlled directly. Ubiquiti publishes no interface for it, and community tools sign in with a private certificate taken from Ubiquiti's own app. Shipping that would break when Ubiquiti replaces it, which has already happened, and would mean using a key that isn't ours. A workaround to try: plug a BluOS or HEOS player into the UniFi Play line input, leave the UniFi volume fixed, and control the player from Viewpoint.
 
+## Games
+
+The Games page works without channel control. It switches TVs to their DIRECTV input through the usual `/api/apply`, then tells a person which channel to set. Nothing in `src/server/games` contacts a box, and the page never says a game is on a TV, because Viewpoint can't know that.
+
+Listings come from [TheSportsDB](https://www.thesportsdb.com/documentation). Its [terms](https://www.thesportsdb.com/docs_terms_of_use.php), read on 2026-12-31, allow commercial use and local storage with a paid plan, and forbid reselling access or keys. Each install enters its own key, so this repository holds no key and no listings. Ruled out: [Gracenote's public API](https://developer.tmsapi.com/apps/tos) is for internal evaluation only.
+
+What each next step needs:
+
+- **Changing DIRECTV channels:** written permission from DIRECTV. Sending channel numbers by infrared would also contact the box, so the owner has to decide that first.
+- **EverPass games:** access to its Control API. Its [API terms](https://everpass.com/api-terms-of-service/) also require EverPass's consent before anyone offers or markets an integration, which matters for a public project.
+
+Known gaps:
+
+- Tested only against made-up answers in the documented shape, never with a paid key. Check how complete the US channels are, and what a wrong key returns.
+- Listings give no end time, so a game stays listed for four hours after it starts.
+- Channel numbers come from DIRECTV's published lineups. Local and regional ones are entered by hand.
+- Blackouts and what the bar's package includes aren't known.
+- `--channels` still previews its own made-up listings, not these.
+
 ## Known gaps
 
 - The LG, Sony and Samsung business drivers have only met the pretend TVs in `tests/tvs.ts`. Check on real ones: pairing, waking from off, how long each step takes, and what each reports while off.
@@ -47,7 +66,7 @@ UniFi Play can't be controlled directly. Ubiquiti publishes no interface for it,
 - Removing a room also removes it from people limited to that room, so they need a new room under People.
 - No scheduled backup. The installer makes a copy only before an update.
 - The shared group's input is simulated as if its TVs switch it. In reality a switch or matrix in front of them probably does.
-- Channel listings and games are made up.
+- The channel listings in the `--channels` preview are made up.
 - The installer was tested on a real Docker daemon, not yet on an Ubuntu Server machine.
 - The server console's charts start over when Viewpoint restarts. Its log doesn't.
 - The server console turns phones away by what the browser says it is, so "desktop site" on a phone gets past that. The admin check still applies.

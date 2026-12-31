@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import type { Me, Permission, SessionInfo } from '../shared/types.ts';
 import { Activity } from './Activity.tsx';
 import { api } from './api.ts';
+import { Games } from './Games.tsx';
 import { useLive } from './live.ts';
 import { People } from './People.tsx';
 import { Presets } from './Presets.tsx';
@@ -19,7 +20,7 @@ import { Ctx, Dialog, Field, Icon, useAction, useCommands, type IconName } from 
 type Page = 'tvs' | 'games' | 'presets' | 'schedules' | 'sound' | 'activity' | 'people' | 'setup';
 const PAGES: { id: Page; label: string; icon: IconName; needs?: Permission; phoneOnly?: boolean }[] = [
   { id: 'tvs', label: 'TVs', icon: 'tv' },
-  { id: 'games', label: 'On now', icon: 'games', phoneOnly: true },
+  { id: 'games', label: 'Games', icon: 'games' },
   { id: 'presets', label: 'Presets', icon: 'presets', needs: 'presets.use' },
   { id: 'sound', label: 'Sound', icon: 'speaker', needs: 'audio.control' },
   { id: 'schedules', label: 'Schedules', icon: 'more', needs: 'schedules.edit' },
@@ -86,12 +87,12 @@ function Shell({ me, onTablet, fingerprint, addressProblem, trustedName, refresh
 
   if (!snapshot) return <main className="gate"><p role="status">Loading the TVs</p></main>;
 
-  const pages = PAGES.filter((p) => (!p.needs || me.permissions.includes(p.needs)) && (p.id !== 'games' || snapshot?.channels));
+  const pages = PAGES.filter((p) => (!p.needs || me.permissions.includes(p.needs)) && (p.id !== 'games' || snapshot.channels || snapshot.gamesOn || me.permissions.includes('layout.edit')));
   const current = pages.some((p) => p.id === page) ? page : 'tvs';
   const signOut = () => api('POST', '/api/logout').finally(refresh);
   const content: Record<Page, ReactNode> = {
     tvs: snapshot.channels ? <Channels view="tvs" /> : <Remote />,
-    games: <Channels view="games" />,
+    games: snapshot.channels ? <Channels view="games" /> : <Games />,
     presets: <Presets />,
     schedules: <Schedules />,
     sound: <Sound />,
@@ -111,7 +112,7 @@ function Shell({ me, onTablet, fingerprint, addressProblem, trustedName, refresh
       <div className="shell">
         <header className="topbar">
           <a className="brand" href="#tvs"><img src="/icon.svg" alt="" /><span>Viewpoint</span></a>
-          <nav className="topnav" aria-label="Pages">{pages.filter((p) => !p.phoneOnly).map((p) => link(p))}</nav>
+          <nav className="topnav" aria-label="Pages">{pages.filter((p) => p.id !== 'games' || !snapshot.channels).map((p) => link(p))}</nav>
           {snapshot.undo && (
             <button
               type="button"
