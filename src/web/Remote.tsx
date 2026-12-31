@@ -179,7 +179,7 @@ function Panel({ chosen, onClear }: { chosen: ScreenView[]; onClear: () => void 
             })}
           </div>
           {switchable.some((s) => !isOn(s)) && <p className="note">Switching the input also turns on TVs that are off.</p>}
-          {one && isOn(one) && isGuess(one) && <p className="note guess-note">This TV uses infrared, which can't report back. You're seeing the last thing Viewpoint sent.</p>}
+          {one && isOn(one) && isGuess(one) && <p className="note guess-note">{one.tvs.some((t) => t.control === 'ir') ? "This TV uses infrared, which can't report back." : "This TV hasn't reported back yet."} You're seeing the last thing Viewpoint sent.</p>}
           {chosen.some((s) => s.houseAudio) && <p className="note"><Icon name="speaker" />{one ? 'This' : chosen.find((s) => s.houseAudio)!.name} can feed the speakers around the building.</p>}
         </>
       )}

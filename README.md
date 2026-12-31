@@ -6,7 +6,7 @@ See your whole bar from above, tap a TV, and turn it on or off or switch its inp
 ![Overhead view of a bar with three TVs selected and power and input buttons beside it](docs/images/overhead.png)
 
 > [!NOTE]
-> **This is a development trial.** The TVs are simulated. Speakers you add on the **Sound** page are real, but that hasn't been tested on real speakers yet.
+> **This is a development trial.** Every TV is simulated until you [connect a real one](#connect-your-real-tvs). Control of real TVs is new and has only been tested against software that imitates them. Speakers you add on the **Sound** page are real too, and just as untested. Try one of each before relying on them.
 
 ## What it does
 
@@ -49,7 +49,9 @@ Your browser warns you the first time you open the address. That's expected, bec
 
 **5. Draw your bar.** Open **Setup** and choose **Start with an empty floor plan** to clear the made-up bar. Then use **Edit layout** and **Add a TV**.
 
-**6. Turn on two-step sign-in.** Do this for the admin account at least. [See how below.](#two-step-sign-in)
+**6. Connect your TVs.** See [Connect your real TVs](#connect-your-real-tvs).
+
+**7. Turn on two-step sign-in.** Do this for the admin account at least. [See how below.](#two-step-sign-in)
 
 > [!IMPORTANT]
 > Keep Viewpoint on your own network and never forward its port from the internet. If you want to reach it from home, use a [Cloudflare tunnel](#reach-it-from-outside-optional).
@@ -79,7 +81,7 @@ You also get ten recovery codes. Keep them somewhere other than your phone.
 - **Require it:** an admin can require it for everyone, or only for some roles, at the bottom of **People**. Anyone who doesn't have it sets it up before they can do anything else.
 - **Shared tablets:** PINs keep working on tablets an admin approved. The approved tablet counts as the second step.
 - **Lost phone:** sign in with a recovery code. If those are gone too, an admin can open the person under **People** and choose **Reset two-step sign-in**.
-- **Only admin locked out:** on the server, run `docker exec viewpoint node src/server/reset-two-step.ts <username>`.
+- **Only admin locked out:** on the server, run `docker exec -u node viewpoint node src/server/reset-two-step.ts <username>`.
 
 ### Stop the browser warning
 
@@ -134,7 +136,58 @@ curl -k https://localhost:8080/api/certificate -o viewpoint.crt
 
 Putting [Cloudflare Access](https://developers.cloudflare.com/cloudflare-one/access-controls/) in front adds another sign-in before anyone reaches Viewpoint. We recommend it.
 
-### Add your speakers
+## Connect your real TVs
+
+Put the Viewpoint server on the same network as the TVs. It talks to them directly, with no cloud account. For each TV:
+
+1. Give the TV a fixed address in your router, so it doesn't change later.
+2. Get the TV ready, using the table below.
+3. In Viewpoint, open **Setup**, tap the TV and choose **Connect a real TV**. Viewpoint looks for TVs on your network. Pick yours, or enter its kind and address.
+4. Check that each input's HDMI number matches the real cables, then try power and inputs.
+
+| TV | Get it ready | When you connect |
+| --- | --- | --- |
+| LG smart TV (webOS) | Allow turning it on over the network, often called **TV On With Mobile** or **Mobile TV On** | Choose **Yes** on the TV when it asks |
+| Sony BRAVIA | In the network settings, turn on **Pre-Shared Key** under IP control and make one up. Turn on **Control remotely** | Enter the Pre-Shared Key |
+| Samsung business display | Turn on network standby | Enter its PIN, if it has one |
+| Samsung home TV, Hisense, Roku TV | Use [infrared](#tvs-that-need-infrared). [Here's why](docs/plan.md#what-each-vendor-allows) | Choose **Another TV, by infrared** |
+
+What to expect:
+
+- A command counts only once the TV reports the change, so you may see "Sending" for a few seconds. Turning a TV on can take up to 25.
+- Many TVs leave the network when they're off. Viewpoint then shows **Off** with **Last sent**, because it can't check.
+- TVs you haven't connected stay simulated and are marked **Practice**.
+- If a TV won't turn on, check its network setting above. It also has to be on the same network as the server, because the wake-up signal doesn't cross into another one.
+- Searching only finds TVs that are on and announce themselves. Some Samsung business displays may not, so enter their address. A firewall on the server can also block the answers.
+- The DIRECTV, EverPass and Roku boxes are never contacted. Viewpoint only switches the TV to their input.
+
+### TVs that need infrared
+
+For these you need a Global Caché infrared sender on the same network, such as an iTach IP2IR, Flex or Global Connect. One sender has up to three outputs, and each output controls one TV.
+
+1. Give the sender a fixed address in your router.
+2. Stick one of its emitters over the TV's remote sensor and plug it into an output.
+3. In **Setup**, tap the TV, choose **Connect a real TV**, then **Another TV, by infrared**. Pick the brand, the sender's address and the output, and say whether the TV is on.
+4. Try on, off and each input while you watch the TV.
+
+Infrared only goes one way. Viewpoint shows the last thing it sent, marked **Last sent**, and can't notice if someone uses the TV's own remote. After turning a TV on, it waits 12 seconds before switching the input, because TVs ignore their remote while they start. HDMI 4 isn't available on Roku TVs.
+
+### Try the first TV of each brand
+
+The LG, Sony, Samsung and infrared code has only been tested against pretend TVs. Before connecting them all, take one TV of each brand and go through this list while the bar is closed. Stand where you can see the TV.
+
+1. **Find:** with the TV on, does it appear in the list under **Connect a real TV**? Note its model either way.
+2. **Connect:** does it connect? On an LG, does the question appear on the screen?
+3. **Off and on:** turn it off, wait a minute, then turn it on. How many seconds does each take?
+4. **Overnight:** leave it off for a few hours, then turn it on. Some TVs sleep more deeply after a while.
+5. **Inputs:** try every input. Does the TV show the one Viewpoint says?
+6. **TV's own remote:** change the input and power with it. Does Viewpoint show the change within about 10 seconds? Infrared TVs won't.
+7. **Undo:** switch the input, then press **Undo**.
+8. **Unplugged:** pull the TV's power for a minute. Does Viewpoint say there's a problem, and recover afterwards? If it was off, **Last sent** is right.
+
+If something fails, write down the brand, model, step and the exact message, and send them to whoever looks after Viewpoint for you. Keep them off GitHub, because this repository is public. Logs can hold names and network addresses, so the same goes for those.
+
+## Add your speakers
 
 Open **Sound** and choose **Add speakers**. Viewpoint looks for Bluesound and HEOS speakers on your network. Tap one, check its name and room, and save. If yours isn't listed, choose **Enter an address**.
 
@@ -146,7 +199,7 @@ Open **Sound** and choose **Add speakers**. Viewpoint looks for Bluesound and HE
 | UniFi Play | Not available | Ubiquiti has no official way for other apps to control it. See [why, and a workaround](docs/plan.md#sound). |
 
 - Viewpoint searches only when an admin opens **Add speakers**, and otherwise contacts only the speakers you added. The demo's speakers are pretend.
-- The search reaches the network Viewpoint is on. Speakers on another network, or behind Docker's own network, need their address typed in.
+- The search reaches the network Viewpoint is on. Speakers on another network need their address typed in.
 - Reserve each speaker's address in your router so it doesn't change.
 - Changes made in the maker's own app show up within 15 to 30 seconds, or about a minute for Sonos.
 - If a speaker drops off, its card says **No answer** with what it last reported, and recovers by itself when the speaker is back.
@@ -168,9 +221,10 @@ Nobody has tried Viewpoint on a real speaker yet. Do this once for each brand, w
 
 If a step went wrong, describe it in [the plan](docs/plan.md#sound) by brand only. Keep your models, software versions, addresses and serial numbers off GitHub, because this repository is public.
 
-### Good to know about the installer
+## Good to know about the installer
 
-- It uses port 8080, or the next free one up to 8099. Choose your own with `--port 9000`.
+- It uses port 8080, or the next free one up to 8099. Choose your own with `--port 9000`. With `--port 443` the address needs no number at the end.
+- It shares the server's own network, so it can wake sleeping TVs. If the server's firewall is on, allow the port, such as `sudo ufw allow 8080/tcp`.
 - To update, run a newer installer. Data is backed up first, and if the new version doesn't start, the old one comes back.
 - `--uninstall` removes the app and keeps its data, which lives in the Docker volume `viewpoint-data`.
 - `docker logs viewpoint` shows what it's doing, including the setup code until setup is finished.
@@ -216,13 +270,15 @@ Working on the code, or pointing a coding agent at it? Read [CLAUDE.md](CLAUDE.m
 | `VIEWPOINT_ACME` | Another ACME directory address for trusted certificates, such as a test server. Let's Encrypt by default. |
 | `VIEWPOINT_HTTPS=1` | Turns off Viewpoint's own encryption, for use behind a reverse proxy that already provides HTTPS. Make sure nothing else can reach the port. |
 
-Certificates, the Cloudflare token and the key that protects two-step and Sonos secrets are in `data/keys`. Back it up together with the database, and keep both private.
+Certificates, the Cloudflare token and the key that protects two-step secrets, TV keys and the Sonos sign-in are in `data/keys`. Back it up together with the database, and keep both private.
 
 ### How it fits together
 
 - `src/shared`: types and permissions used by both sides
 - `src/server/engine.ts`: checks every command, sends it, tracks what each device reports, and handles undo and presets
-- `src/server/devices.ts`: the small interface each device driver implements, and the simulator behind it today
+- `src/server/devices.ts`: the small interface each device driver implements, and the simulator
+- `src/server/drivers/`: real TVs. `lan.ts` does the waking, waiting and checking for every brand, and each brand has one file for its protocol. `find.ts` looks for TVs on the network. `infrared.ts` holds the infrared codes and the Global Caché sender
+- `src/server/discover.ts`: searching the building's network, shared by TVs and speakers
 - `src/server/audio`: speakers. `engine.ts` checks and queues commands, with one driver file per maker
 - `src/server/auth.ts`: passwords, PINs, sessions, roles
 - `src/server/two-step.ts`: authenticator codes, recovery codes and who must use them

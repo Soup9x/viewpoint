@@ -30,6 +30,48 @@ export const BOX_LABEL: Record<BoxKind, string> = {
 export type Control = 'network' | 'cloud' | 'ir';
 export type Brand = 'LG' | 'Samsung' | 'Hisense' | 'Other';
 
+/** Real TVs Viewpoint can control over the local network. */
+export const LINK_PROTOCOLS = {
+  lg: 'LG smart TV',
+  samsung: 'Samsung business display',
+  sony: 'Sony BRAVIA',
+} as const;
+export type LinkProtocol = keyof typeof LINK_PROTOCOLS;
+
+/** A real TV that answered a search of the network. */
+export interface NearbyTv {
+  host: string;
+  /** What the TV calls itself. Empty `model` means it didn't say. */
+  name: string;
+  model: string;
+  brand: LinkProtocol;
+  /** False for Samsung's home TVs, which need infrared. */
+  controllable: boolean;
+}
+
+/** TVs with known infrared codes, for the ones the network can't control. */
+export const IR_CODES = {
+  samsung: 'Samsung',
+  hisense: 'Hisense',
+  roku: 'Roku TV (TCL and others)',
+  lg: 'LG',
+} as const;
+export type IrCodes = keyof typeof IR_CODES;
+
+/** For people who set up devices. Keys and PINs never leave the server. */
+export interface TvLinkRow {
+  tvId: string;
+  protocol: LinkProtocol | 'ir';
+  /** The TV's own address, or its infrared sender's. */
+  host: string;
+  /** Infrared only: which output on the sender, and whose codes. */
+  output: number | null;
+  codes: IrCodes | null;
+  model: string;
+  /** False when Viewpoint doesn't know the hardware address it needs to wake the TV. */
+  canWake: boolean;
+}
+
 /** Size of the floor plan in plan units. Tiles and rooms are placed in these units. */
 export const PLAN = { w: 100, h: 72 } as const;
 const TILES = {
@@ -78,6 +120,8 @@ export interface TvView {
   /** False when the state is only the last command sent, not a reading. */
   sure: boolean;
   online: boolean;
+  /** A pretend TV: nothing real is controlled. */
+  simulated: boolean;
 }
 
 export interface Playing {
@@ -167,6 +211,7 @@ export interface UndoInfo {
 
 export interface Snapshot {
   siteName: string;
+  /** Every TV here is a pretend one. */
   simulated: boolean;
   /** Channel and event picking. Off at launch, when Viewpoint only talks to the TVs. */
   channels: boolean;
