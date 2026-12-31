@@ -70,6 +70,26 @@ try {
       await shot(page, 'phone-map');
     })(),
     (async () => {
+      const page = await signedIn(1000, 800);
+      await page.getByRole('link', { name: 'Schedules' }).click();
+      for (const [name, does, time] of [['Opening', 'Use Opening', '10:00'], ['Closing', 'Turn every TV off', '00:30']]) {
+        await page.getByRole('button', { name: 'New schedule' }).click();
+        await page.getByLabel('Name').fill(name);
+        await page.getByLabel('What it does').selectOption({ label: does });
+        await page.getByLabel('Time').fill(time);
+        await page.getByRole('button', { name: 'Save' }).click();
+        await page.locator('.schedule', { hasText: name }).waitFor();
+      }
+      await page.getByRole('button', { name: 'Add a day' }).click();
+      await page.getByLabel('Date').fill(`${new Date().getFullYear() + 1}-12-25`);
+      await page.getByLabel('Name (optional)').fill('Christmas');
+      await page.getByLabel('Closed, so nothing runs').check();
+      await page.getByRole('button', { name: 'Save' }).click();
+      await page.getByText('Closed. Nothing runs').waitFor();
+      await page.waitForTimeout(5500);
+      await shot(page, 'schedules');
+    })(),
+    (async () => {
       const page = await open(1000, 800, 8132);
       await page.getByLabel('Setup code').fill(fresh.found[1]);
       await page.getByLabel('Name of the business').fill('The Corner Bar');

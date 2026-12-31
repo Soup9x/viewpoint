@@ -49,7 +49,7 @@ const vault = args.demo ? undefined : openVault(keys);
 const engine = new Engine(db, new Simulator(), { channels: args.channels, network: args.demo ? null : lan, ...(vault && { vault }) });
 // Demo speakers are pretend. Otherwise, only speakers an admin adds are ever contacted.
 const audio = new AudioEngine(db, { simulated: args.demo, sonos: new Sonos(db, vault) });
-const { app, auth, setupCode } = await buildApp({
+const { app, auth, setupCode, schedules } = await buildApp({
   db,
   engine,
   audio,
@@ -74,6 +74,14 @@ const poller = setInterval(async () => {
 }, 4000);
 
 const audioPoller = setInterval(() => audio.poll().catch((err: unknown) => console.error(err)), 1000);
+
+const scheduler = setInterval(() => {
+  try {
+    schedules.tick();
+  } catch (err) {
+    console.error(err);
+  }
+}, 5000);
 
 const port = Number(args.port);
 const host = args.lan ? '0.0.0.0' : '127.0.0.1';
@@ -119,6 +127,7 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   process.once(signal, async () => {
     clearInterval(poller);
     clearInterval(audioPoller);
+    clearInterval(scheduler);
     clearInterval(renewer);
     front?.close();
     await app.close();

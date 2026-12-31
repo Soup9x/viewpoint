@@ -6,6 +6,7 @@ export const PERMISSIONS = {
   'group.control': 'Control the shared TV group',
   'presets.use': 'Use presets',
   'presets.edit': 'Create and edit presets',
+  'schedules.edit': 'Set schedules for the whole building',
   'audio.control': 'Change volume and music',
   'log.view': 'Read the activity log',
   'users.manage': 'Add people and assign roles',
@@ -202,6 +203,54 @@ export interface Preset {
   id: string;
   name: string;
   items: PresetItem[];
+  sound: PresetSound[];
+}
+
+/** What a preset does to one set of speakers. */
+export interface PresetSound {
+  zoneId: string;
+  /** Null leaves the volume alone, for speakers whose volume is fixed. */
+  volume: number | null;
+  muted: boolean;
+}
+
+/** Times before this belong to the night before, so a bar's Friday can end at 1:30 on Saturday morning. */
+export const DAY_START = '05:00';
+
+export interface ScheduleInput {
+  name: string;
+  /** Null turns every TV off. */
+  presetId: string | null;
+  /** 0 is Sunday. */
+  days: number[];
+  /** HH:MM on a 24-hour clock, in the bar's time zone. */
+  time: string;
+  active: boolean;
+}
+export interface ScheduleView extends ScheduleInput {
+  id: string;
+  /** `date` is the bar's day it belongs to, which can be the day before `at`. */
+  next: { at: number; date: string; changed: boolean } | null;
+}
+
+/** A holiday, a late night or a one-time change. */
+export interface SpecialDay {
+  /** YYYY-MM-DD */
+  date: string;
+  name: string;
+  /** Nothing runs, except schedules listed in `changes`. */
+  closed: boolean;
+  /** By schedule: a different time, or null to skip it. */
+  changes: Record<string, string | null>;
+}
+
+export interface SchedulePage {
+  timeZone: string;
+  /** False until someone picks one or saves the first schedule. */
+  timeZoneSet: boolean;
+  today: string;
+  schedules: ScheduleView[];
+  specialDays: SpecialDay[];
 }
 
 export interface UndoInfo {
@@ -253,7 +302,7 @@ export interface Role {
 export const ROLE_TEMPLATES: Role[] = [
   {
     id: 'manager', name: 'Manager', rank: 50, areaScoped: false,
-    permissions: ['screens.change', 'screens.power', 'group.control', 'presets.use', 'presets.edit', 'audio.control', 'log.view', 'users.manage'],
+    permissions: ['screens.change', 'screens.power', 'group.control', 'presets.use', 'presets.edit', 'schedules.edit', 'audio.control', 'log.view', 'users.manage'],
   },
   {
     id: 'shift-lead', name: 'Shift lead', rank: 30, areaScoped: false,

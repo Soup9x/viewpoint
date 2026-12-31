@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { AudioEngine } from '../src/server/audio/engine.ts';
 import { Auth, seedRoles, type UserRecord } from '../src/server/auth.ts';
 import { buildApp } from '../src/server/app.ts';
 import { openDb } from '../src/server/db.ts';
@@ -14,7 +15,8 @@ export async function start(delay = 0, channels = true, demo = true, network: Tv
   if (demo) await seedDemo(db, new Auth(db));
   else seedRoles(db);
   const engine = new Engine(db, new Simulator(delay), { channels, network, vault });
-  const { app, setupCode } = await buildApp({ db, engine, demo });
+  const audio = new AudioEngine(db);
+  const { app, setupCode, schedules } = await buildApp({ db, engine, audio, demo });
 
   /** A browser: keeps its cookies between requests. */
   const browser = (extra: Record<string, string> = {}) => {
@@ -51,5 +53,5 @@ export async function start(delay = 0, channels = true, demo = true, network: Tv
   };
   const user = (username: string) =>
     db.prepare('SELECT * FROM users WHERE username = ?').get(username) as unknown as UserRecord;
-  return { db, engine, app, setupCode, browser, as, user };
+  return { db, engine, audio, schedules, app, setupCode, browser, as, user };
 }

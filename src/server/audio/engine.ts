@@ -1,4 +1,4 @@
-import type { AudioChange, AudioKind, AudioState, AudioZoneRow, AudioZoneView, FoundSpeaker, NearbySpeaker } from '../../shared/types.ts';
+import type { ApplyResult, AudioChange, AudioKind, AudioState, AudioZoneRow, AudioZoneView, FoundSpeaker, NearbySpeaker, PresetSound } from '../../shared/types.ts';
 import type { Actor } from '../auth.ts';
 import { writeLog, type Db } from '../db.ts';
 import { UserError } from '../errors.ts';
@@ -22,6 +22,14 @@ interface Zone {
   nextRead: number;
   reading: boolean;
   queue: Promise<void>;
+}
+
+/** How to put one set of speakers back. */
+export interface SoundUndo {
+  zoneId: string;
+  version: number;
+  /** Filled in when the change is really sent. Null if the speakers have never answered. */
+  before: AudioState | null;
 }
 
 /** Checks soon after a command, because some speakers report the old state for a moment. */
@@ -186,12 +194,18 @@ export class AudioEngine {
     if (playing !== undefined) steps.push([playing ? 'play' : 'pause', () => zone.driver.setPlaying(playing)]);
     if (!steps.length) throw new UserError(400, 'invalid', 'There was nothing to change.');
 
-    writeLog(this.db, actor, `${zone.row.name}: ${steps.map((s) => s[0]).join(', ')}`);
+    return this.enqueue(actor, zone, steps.map((s) => s[0]).join(', '), async () => {
+      for (const [, run] of steps) await run();
+    });
+  }
+
+  private enqueue(actor: Actor, zone: Zone, what: string, run: () => Promise<void>): Promise<void> {
+    writeLog(this.db, actor, `${zone.row.name}: ${what}`);
     zone.version++;
     zone.pending++;
     zone.queue = zone.queue.then(async () => {
       try {
-        for (const [, run] of steps) await run();
+        await run();
         zone.state = await zone.driver.read();
         zone.online = true;
         zone.error = null;
@@ -206,6 +220,56 @@ export class AudioEngine {
     }).catch((err: unknown) => console.error(err));
     this.changed();
     return zone.queue;
+  }
+
+  /** Sets the sound part of a preset. Music isn't started or paused. */
+  applySound(actor: Actor, items: PresetSound[]): { undo: SoundUndo[]; skipped: ApplyResult['skipped'] } {
+    const undo: SoundUndo[] = [];
+    const skipped: ApplyResult['skipped'] = [];
+    for (const { zoneId, volume, muted } of items) {
+      const zone = this.zones.get(zoneId);
+      if (!zone) continue;
+      if (!this.may(actor, zone)) {
+        skipped.push({ screen: zone.row.name, reason: "your role can't change it" });
+        continue;
+      }
+      const fixed = volume === null || zone.state?.volume === null;
+      const entry: SoundUndo = { zoneId, version: 0, before: null };
+      // Any slider change still waiting is older than this.
+      zone.volumeAsk++;
+      void this.enqueue(actor, zone, `${fixed ? '' : `volume to ${volume}, `}${muted ? 'muted' : 'unmuted'}`, async () => {
+        entry.before = zone.state;
+        // Volume first, so speakers never come back on at the old volume.
+        if (!fixed) await zone.driver.setVolume(volume);
+        await zone.driver.setMuted(muted);
+      });
+      entry.version = zone.version;
+      undo.push(entry);
+    }
+    return { undo, skipped };
+  }
+
+  /** Puts back what `applySound` changed, unless someone changed it since. */
+  undoSound(actor: Actor, entries: SoundUndo[]): { applied: number; skipped: ApplyResult['skipped'] } {
+    let applied = 0;
+    const skipped: ApplyResult['skipped'] = [];
+    for (const entry of entries) {
+      const zone = this.zones.get(entry.zoneId);
+      if (!zone) continue;
+      if (!this.may(actor, zone)) skipped.push({ screen: zone.row.name, reason: "your role can't change it" });
+      else if (zone.version !== entry.version) skipped.push({ screen: zone.row.name, reason: 'someone changed it since' });
+      else {
+        applied++;
+        void this.enqueue(actor, zone, 'volume and mute put back', async () => {
+          // Read here, because the preset itself may still have been waiting its turn when Undo was pressed.
+          const { before } = entry;
+          if (!before) return;
+          if (before.volume !== null) await zone.driver.setVolume(before.volume);
+          await zone.driver.setMuted(before.muted);
+        });
+      }
+    }
+    return { applied, skipped };
   }
 
   private failed(zone: Zone, err: unknown) {
