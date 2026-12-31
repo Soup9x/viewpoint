@@ -10,6 +10,7 @@ import { Auth, seedRoles } from './auth.ts';
 import { openDb } from './db.ts';
 import { Simulator } from './devices.ts';
 import { Engine } from './engine.ts';
+import { Listings } from './games/listings.ts';
 import { DEMO_PASSWORD, DEMO_PIN, seedDemo, seedSite } from './seed.ts';
 import { loadCertificates, secureFront } from './tls.ts';
 import { openVault } from './vault.ts';
@@ -48,10 +49,13 @@ const engine = new Engine(db, new Simulator(), { channels: args.channels });
 const vault = args.demo ? undefined : openVault(keys);
 // Demo speakers are pretend. Otherwise, only speakers an admin adds are ever contacted.
 const audio = new AudioEngine(db, { simulated: args.demo, sonos: new Sonos(db, vault) });
+// Asks the listings service for games only after an admin adds a key. The demo's games are made up.
+const games = new Listings(db, { sample: args.demo, ...(vault && { vault }) });
 const { app, auth, setupCode } = await buildApp({
   db,
   engine,
   audio,
+  games,
   demo: args.demo,
   webRoot: fileURLToPath(new URL('../../dist', import.meta.url)),
   behindHttps,
@@ -73,6 +77,10 @@ const poller = setInterval(async () => {
 }, 4000);
 
 const audioPoller = setInterval(() => audio.poll().catch((err: unknown) => console.error(err)), 1000);
+
+const pollGames = () => games.poll().catch((err: unknown) => console.error(err));
+void pollGames();
+const gamesPoller = setInterval(pollGames, 60_000);
 
 const port = Number(args.port);
 const host = args.lan ? '0.0.0.0' : '127.0.0.1';
@@ -116,6 +124,7 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   process.once(signal, async () => {
     clearInterval(poller);
     clearInterval(audioPoller);
+    clearInterval(gamesPoller);
     clearInterval(renewer);
     front?.close();
     await app.close();
