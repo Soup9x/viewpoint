@@ -157,13 +157,13 @@ The LG, Sony, Samsung and infrared code has only been tested against pretend TVs
 
 If something fails, write down the brand, model, step and the exact message, and send them to whoever looks after Viewpoint for you. Keep them off GitHub, because this repository is public. Logs can hold names and network addresses, so the same goes for those.
 
-### Make a preset
+## Make a preset
 
 Set the TVs the way you want them, open **Presets** and choose **New preset**. It saves whether each TV is on, and its input. Under **Speakers**, pick the ones it should set, then choose their volume and whether they're muted. Anything you leave out stays as it is.
 
 Someone who uses a preset only changes the TVs and speakers their role allows. Viewpoint tells them what it left alone.
 
-### Set a schedule
+## Set a schedule
 
 <img src="docs/images/schedules.png" width="560" alt="Schedules page with opening and closing times and a holiday">
 
