@@ -1,57 +1,4 @@
-import { createSocket, type RemoteInfo, type Socket } from 'node:dgram';
-import { networkInterfaces } from 'node:os';
-
-/** Both searches repeat the question, because a lost packet is normal on busy Wi-Fi. */
-const ASK_AT = [0, 700, 1500];
-const LISTEN_FOR = 3500;
-
-/** This computer's own addresses, with the broadcast address of each network. */
-export function networks(): { address: string; broadcast: string }[] {
-  const bytes = (ip: string) => ip.split('.').map(Number);
-  return Object.values(networkInterfaces())
-    .flatMap((list) => list ?? [])
-    .filter((n) => n.family === 'IPv4' && !n.internal)
-    .map((n) => {
-      const mask = bytes(n.netmask);
-      return { address: n.address, broadcast: bytes(n.address).map((b, i) => b | (~mask[i]! & 255)).join('.') };
-    });
-}
-
-/** Opens a socket, asks a few times, and hands over every answer until time is up. */
-export function listen(
-  bind: { port: number; address?: string },
-  ask: (socket: Socket) => void,
-  heard: (packet: Buffer, from: RemoteInfo) => void,
-  time = LISTEN_FOR,
-): Promise<void> {
-  return new Promise((done) => {
-    const socket = createSocket({ type: 'udp4', reuseAddr: true });
-    const timers: NodeJS.Timeout[] = [];
-    let open = true;
-    const finish = () => {
-      if (!open) return;
-      open = false;
-      timers.forEach(clearTimeout);
-      socket.close();
-      done();
-    };
-    timers.push(setTimeout(finish, time));
-    // No network, or the port is taken. The person can still type an address.
-    socket.on('error', finish);
-    socket.on('message', heard);
-    socket.bind({ ...bind, exclusive: false }, () => {
-      for (const at of ASK_AT) {
-        timers.push(setTimeout(() => {
-          try {
-            ask(socket);
-          } catch {
-            finish();
-          }
-        }, at));
-      }
-    });
-  });
-}
+import { listen, networks, searchUpnp } from '../discover.ts';
 
 const LSDP_PORT = 11430;
 const LSDP_HEADER = Buffer.from([6, ...Buffer.from('LSDP'), 1]);
@@ -117,21 +64,6 @@ export async function searchBluos(targets = networks().map((n) => n.broadcast), 
 const HEOS = 'urn:schemas-denon-com:device:ACT-Denon:1';
 
 /** Addresses of HEOS speakers, using the UPnP search their document describes. */
-export async function searchHeos(from = networks().map((n) => n.address), target = '239.255.255.250', port = 1900, time?: number): Promise<string[]> {
-  const found = new Set<string>();
-  const question = `M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: "ssdp:discover"\r\nMX: 1\r\nST: ${HEOS}\r\n\r\n`;
-  await Promise.all(
-    from.map((address) =>
-      listen(
-        { port: 0, address },
-        (socket) => socket.send(question, port, target, () => {}),
-        // Other UPnP devices sometimes answer everything, so check it's really HEOS.
-        (packet, sender) => {
-          if (packet.includes(HEOS)) found.add(sender.address);
-        },
-        time,
-      ),
-    ),
-  );
-  return [...found];
+export async function searchHeos(from?: string[], target?: string, port?: number, time?: number): Promise<string[]> {
+  return (await searchUpnp([HEOS], { from, target, port, time })).map((a) => a.host);
 }

@@ -5,7 +5,7 @@
 | Phase | What it adds | Needs first |
 | --- | --- | --- |
 | 1. App with simulated TVs | Power, inputs, layout drawing, accounts, roles, presets, activity log, encrypted sign-ins, two-step sign-in | Built, in trial |
-| 2. Pilot | Real power and input control on one TV of each brand | TV models, a server, a device network |
+| 2. Pilot | Real power and input control on one TV of each brand | LG, Sony and Samsung business drivers and infrared are built. Needs TV models, a server and a device network to try them on |
 | 3. Launch | Power and inputs for every standalone TV, and power for the shared group | Any infrared hardware the pilot calls for |
 | 4. Channels and events | DIRECTV channels and EverPass events | DIRECTV's written permission, EverPass API access |
 | 5. Shared group and extras | Input switching for a group of TVs fed by one switch or matrix, Roku by infrared, sound | Equipment models |
@@ -18,7 +18,7 @@ Speakers have their own page, engine and drivers in `src/server/audio`. Bluesoun
 Known gaps:
 
 - Tested only against pretend speakers that follow the published documents, never a real one.
-- The search for speakers uses the makers' published methods (LSDP for BluOS, UPnP search for HEOS). From inside Docker it needs host networking.
+- The search for speakers uses the makers' published methods (LSDP for BluOS, UPnP search for HEOS).
 - The BluOS document doesn't name the field that carries a multi-zone player's port. Viewpoint reads `port`. If a player's further zones are missing or repeated, enter their address and port by hand.
 - All HEOS zones added through one speaker are controlled through that speaker. If it's off, they all say "No answer".
 - Volume, mute, play and pause only. No choosing music, grouping, undo or presets.
@@ -29,7 +29,12 @@ UniFi Play can't be controlled directly. Ubiquiti publishes no interface for it,
 
 ## Known gaps
 
-- No real device drivers. `Simulator` in `src/server/devices.ts` stands in for everything.
+- The LG, Sony and Samsung business drivers have only met the pretend TVs in `tests/tvs.ts`. Check on real ones: pairing, waking from off, how long each step takes, and what each reports while off.
+- Infrared has only met a pretend Global Caché sender. The Hisense codes come from Hisense's own document. The Samsung, Roku and LG ones come from public lists and may not fit every model. Check each on a real TV.
+- Infrared codes are built in per brand. There's no way yet to learn one from a remote, and no Roku TV code for HDMI 4.
+- The search for TVs has only met pretend ones. It asks for LG, Sony and Samsung TVs by name and never tries addresses one by one, because that would contact the boxes. We don't know which Samsung business displays answer. Infrared senders aren't searched for.
+- An encrypted TV connection isn't checked against a known certificate, because TVs sign their own. Someone already on the TV network could pose as a TV and collect its key.
+- TV keys and PINs are encrypted in the database with the key file in `data/keys`. Restoring a database without that file means connecting LG, Sony and Samsung TVs again.
 - Each device warns about the certificate until someone installs it there. A real domain name would avoid that.
 - If the server's address changes, the installer has to run again to put the new one in the certificate.
 - The Cloudflare tunnel rules are tested with made-up requests, not with a real tunnel. The installer doesn't set one up.
@@ -55,6 +60,7 @@ Viewpoint is never opened to the internet directly. A Cloudflare tunnel is an op
 ## Good review targets
 
 - Sign-in, PIN lockout, sessions and role checks: `src/server/auth.ts`, `src/server/app.ts`
+- Real TVs, and finding them: `src/server/drivers/`, `src/server/discover.ts`
 - Two-step sign-in: `src/server/two-step.ts`
 - Certificates, written out byte by byte: `src/server/tls.ts`
 - Undo, presets, queueing and polling when two people act at once: `src/server/engine.ts`
@@ -68,11 +74,13 @@ Read on 2026-12-30. This is research, not legal advice. Check the source again b
 | --- | --- | --- |
 | DIRECTV | The only published [command document](https://blog.solidsignal.com/docs/DTV-MD-0359-DIRECTV_SHEF_Command_Set-V1.3.C.pdf), from 2011, is for personal, non-commercial use unless DIRECTV agrees in writing. The [commercial agreement](https://www.directv.com/legal/directv-commercial-customer-agreement-satellite/) also bars adding anything on screen. | Infrared until there is written permission. No overlays, ever. |
 | EverPass | A cloud [Control API](https://help.everpass.com/hc/en-us/articles/42548145244567-EverPass-Control-API-For-Integrators-and-Customers) exists. EverPass reviews each request for access. | Official API only. |
-| Roku | [Network commands](https://developer.roku.com/dev/docs/external-control-api) may not come from third-party platforms. This may cover Roku-based Hisense TVs too. | Infrared only. Streaming sticks have no infrared receiver. |
-| LG TVs | Local network control with a one-time approval on the TV. [Home Assistant](https://www.home-assistant.io/integrations/webostv/) switches inputs on webOS 2.0 or later. | Local network, infrared as fallback. |
-| Samsung TVs | Samsung's [IP commands](https://image-us.samsung.com/SamsungUS/samsungbusiness/resources/pdfs/ip-command-list/IP-Command-List_2023.pdf) need a token given only to authorized partners. | Undecided until the pilot: SmartThings or infrared. |
+| Roku | [Network commands](https://developer.roku.com/dev/docs/external-control-api) may not come from third-party platforms. This may cover Roku-based Hisense TVs too. | Infrared only, built for Roku TVs. Streaming sticks have no infrared receiver. |
+| LG TVs | Local network control with a one-time approval on the TV. [Home Assistant](https://www.home-assistant.io/integrations/webostv/) switches inputs on webOS 2.0 or later. Some models had a [pairing security hole](https://thehackernews.com/2026/10/lg-smart-tvs-vulnerable-to-pre-auth.html) fixed in October 2026, so keep their software current. | Local network, built. Infrared as fallback. |
+| Sony BRAVIA TVs | Sony publishes a [REST API](https://pro-bravia.sony.net/remote-display-control/rest-api/reference) unlocked by a key set on the TV. | Local network, built. |
+| Samsung business displays | Samsung's display protocol, [MDC](https://pypi.org/project/python-samsung-mdc/), works over the network and reports power and input. | Local network, built. |
+| Samsung home TVs | Samsung's [IP commands](https://image-us.samsung.com/SamsungUS/samsungbusiness/resources/pdfs/ip-command-list/IP-Command-List_2023.pdf) need a token given only to authorized partners. Without it, [no local command picks an input](https://www.openhab.org/addons/bindings/samsungtv). | Infrared, built. SmartThings (cloud) would add feedback, undecided. |
+| Hisense TVs | Depends on the TV's software: VIDAA, Google TV, Fire TV or Roku. The [VIDAA route](https://community.home-assistant.io/t/hisense-tv-mqtt-ip-control/991347) people use is unofficial. | Infrared, built, using [Hisense's published codes](https://assets.hisense-usa.com/assets/ProductDownloads/18/5342defe83/Hisense-RS-232-and-IR-Protocol-English_2.pdf). |
 | Bluesound (BluOS) | A published [local control document](https://bluesoundprofessional.com/wp-content/uploads/2025/06/BluOS-Custom-Integration-API_v1.7.pdf) "for professional use". Check at most every 30 seconds. | Local network. |
 | Denon, Marantz (HEOS) | A published [local control document](https://cdn.hackaday.io/files/1869467998297664/HEOS_CLI_ProtocolSpecification.pdf) "for professional use", without support. | Local network. |
 | Sonos | Its [developer terms](https://docs.sonos.com/docs/terms-of-service) forbid the local UPnP method most hobby tools use. Its own local API is [not widely available](https://docs.sonos.com/docs/connected-home-architecture) and needs a separate license. The cloud Control API is open to developers. | Cloud API only, until Sonos grants local access. |
 | UniFi Play | No [official API](https://help.ui.com/hc/en-us/articles/30076656117655-Getting-Started-with-the-Official-UniFi-API) lists it. | Not controlled. See [Sound](#sound). |
-| Hisense TVs | Depends on the TV's software: VIDAA, Google TV, Fire TV or Roku. | Decide per model. |

@@ -9,15 +9,21 @@ import { z } from 'zod';
 import {
   ALL_PERMISSIONS,
   FIXTURES,
+  IR_CODES,
   tileSize,
   type ScreenKind,
   type FixtureKind,
+  LINK_PROTOCOLS,
   PLAN,
+  type IrCodes,
+  type LinkProtocol,
   type LiveState,
+  type NearbyTv,
   type LogRow,
   type Permission,
   type SessionInfo,
   type TabletRow,
+  type TvLinkRow,
   type UserRow,
 } from '../shared/types.ts';
 import {
@@ -38,6 +44,9 @@ import {
 import { AudioEngine } from './audio/engine.ts';
 import { audioRoutes } from './audio/routes.ts';
 import { getSetting, newId, setSetting, tx, writeLog, type Db } from './db.ts';
+import { DeviceProblem, NoAnswer } from './devices.ts';
+import { isLocalAddress } from './discover.ts';
+import type { Paired } from './drivers/lan.ts';
 import type { Engine } from './engine.ts';
 import { UserError } from './errors.ts';
 import { Limiter } from './limiter.ts';
@@ -557,10 +566,19 @@ export async function buildApp(options: AppOptions) {
   // ---- People and roles ----
 
   /** Stops people from handing out, or taking over, more access than they have. */
-  function checkReach(actor: Actor, target: UserRecord | null, next: { roleId: string; grants: Permission[]; denies: Permission[] } | null) {
+  function checkReach(actor: Actor, target: UserRecord | null, next: { roleId: string; areaIds: string[]; grants: Permission[]; denies: Permission[] } | null) {
     if (actor.permissions.includes('roles.manage')) return;
     if (target && getRole(db, target.role_id).rank >= actor.rank) {
       throw new UserError(403, 'forbidden', 'You can only manage people in roles below yours.');
+    }
+    // Someone limited to certain rooms can't manage, or create, anyone who reaches further.
+    const beyond = (roleId: string, areaIds: string[]) => {
+      if (actor.areaIds === null) return false;
+      const rooms = (db.prepare('SELECT id FROM areas').all() as { id: string }[]).map((a) => a.id);
+      return !getRole(db, roleId).areaScoped || areaIds.some((a) => rooms.includes(a) && !actor.areaIds!.includes(a));
+    };
+    if ((target && beyond(target.role_id, JSON.parse(target.area_ids) as string[])) || (next && beyond(next.roleId, next.areaIds))) {
+      throw new UserError(403, 'forbidden', 'You can only manage people who are limited to your own rooms.');
     }
     if (!next) return;
     const role = getRole(db, next.roleId);
@@ -623,6 +641,7 @@ export async function buildApp(options: AppOptions) {
     const target = findUser(req.params.id);
     const next = {
       roleId: body.roleId ?? target.role_id,
+      areaIds: body.areaIds ?? (JSON.parse(target.area_ids) as string[]),
       grants: body.grants ?? (JSON.parse(target.grants) as Permission[]),
       denies: body.denies ?? (JSON.parse(target.denies) as Permission[]),
     };
@@ -905,12 +924,148 @@ export async function buildApp(options: AppOptions) {
     return { ok: true };
   });
 
+  // ---- Connecting real TVs ----
+
+  app.get('/api/tv-links', async (req): Promise<TvLinkRow[]> => {
+    ready(req, 'layout.edit');
+    const rows = db.prepare('SELECT tv_id, protocol, host, macs, model FROM tv_links').all() as {
+      tv_id: string; protocol: LinkProtocol; host: string; macs: string; model: string;
+    }[];
+    const ir = db.prepare('SELECT tv_id, codes, host, output FROM ir_links').all() as {
+      tv_id: string; codes: IrCodes; host: string; output: number;
+    }[];
+    return [
+      ...rows.map((r) => ({ tvId: r.tv_id, protocol: r.protocol, host: r.host, output: null, codes: null, model: r.model, canWake: r.macs !== '[]' })),
+      ...ir.map((r) => ({ tvId: r.tv_id, protocol: 'ir' as const, host: r.host, output: r.output, codes: r.codes, model: `${IR_CODES[r.codes]} by infrared`, canWake: true })),
+    ];
+  });
+
+  const localHost = (what: string) => z.string().trim().refine(isLocalAddress, `Enter the ${what}'s address on your network, such as 192.168.1.50.`);
+  const needNetwork = () => {
+    if (!engine.network) throw new UserError(409, 'demo', 'The demo only has pretend TVs. Install Viewpoint to connect real ones.');
+    return engine.network;
+  };
+  const needTv = (tvId: string) => {
+    const tv = db.prepare('SELECT screens.name FROM tvs JOIN screens ON screens.id = tvs.screen_id WHERE tvs.id = ?').get(tvId) as { name: string } | undefined;
+    if (!tv) throw new UserError(404, 'not_found', 'That TV no longer exists.');
+    return tv;
+  };
+
+  /** Looks for real TVs, so nobody has to type an address. Takes a few seconds. */
+  app.post('/api/tv-links/search', async (req): Promise<NearbyTv[]> => {
+    ready(req, 'layout.edit');
+    const network = needNetwork();
+    const linked = db.prepare('SELECT host FROM tv_links').all() as { host: string }[];
+    return network.find(new Set(linked.map((l) => l.host)));
+  });
+
+  /** Can take two minutes with an LG TV, while it waits for someone to allow it on the screen. */
+  app.post<{ Params: { id: string } }>('/api/tvs/:id/link', async (req) => {
+    ready(req, 'layout.edit');
+    const { protocol, host, code } = parse(
+      z.object({
+        protocol: z.enum(Object.keys(LINK_PROTOCOLS) as [LinkProtocol, ...LinkProtocol[]]),
+        host: localHost('TV'),
+        code: z.string().trim().max(64).default(''),
+      }),
+      req.body,
+    );
+    const network = needNetwork();
+    if (protocol === 'sony' && !/^[\x21-\x7e]+$/.test(code)) throw new UserError(400, 'invalid', 'Enter the Pre-Shared Key you set on the TV.');
+    if (protocol === 'samsung' && !/^(\d{4,8})?$/.test(code)) throw new UserError(400, 'invalid', 'The PIN is 4 to 8 digits. Leave it empty if the display has none.');
+    const check = () => {
+      const tv = needTv(req.params.id);
+      if (db.prepare('SELECT 1 FROM tv_links WHERE host = ? AND tv_id <> ?').get(host, req.params.id)) {
+        throw new UserError(409, 'taken', 'Another TV is already connected at that address.');
+      }
+      return tv;
+    };
+    check();
+    let paired: Paired;
+    try {
+      paired = await network.pair(protocol, host, code);
+    } catch (err) {
+      if (err instanceof DeviceProblem) throw new UserError(409, 'tv_problem', `The TV ${err.message}.`);
+      if (err instanceof NoAnswer) {
+        throw new UserError(409, 'no_answer', `Nothing answered as ${LINK_PROTOCOLS[protocol]} at ${host}. Check that the TV is on, the address is right and network control is turned on in its settings.`);
+      }
+      throw err;
+    }
+    // Minutes may have passed, so check again that this is still allowed and still makes sense.
+    const actor = ready(req, 'layout.edit');
+    const tv = check();
+    tx(db, () => {
+      db.prepare(
+        `INSERT INTO tv_links VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(tv_id) DO UPDATE SET protocol = excluded.protocol, host = excluded.host, secret = excluded.secret, macs = excluded.macs, model = excluded.model`,
+      ).run(req.params.id, protocol, host, engine.sealTvSecret(req.params.id, paired.secret), JSON.stringify(paired.macs), paired.model.slice(0, 80));
+      db.prepare('DELETE FROM ir_links WHERE tv_id = ?').run(req.params.id);
+      db.prepare("UPDATE tvs SET control = 'network' WHERE id = ?").run(req.params.id);
+    });
+    writeLog(db, actor, `Connected a real TV to ${tv.name}`);
+    engine.reload();
+    await engine.poll();
+    return { model: paired.model, canWake: paired.macs.length > 0 };
+  });
+
+  app.post<{ Params: { id: string } }>('/api/tvs/:id/infrared', async (req) => {
+    ready(req, 'layout.edit');
+    const { codes, host, output, on } = parse(
+      z.object({
+        codes: z.enum(Object.keys(IR_CODES) as [IrCodes, ...IrCodes[]]),
+        host: localHost('infrared sender'),
+        output: z.number().int().min(1).max(3),
+        /** Infrared can't ask the TV, so a person says whether it's on. */
+        on: z.boolean(),
+      }),
+      req.body,
+    );
+    const network = needNetwork();
+    const check = () => {
+      const tv = needTv(req.params.id);
+      if (db.prepare('SELECT 1 FROM ir_links WHERE host = ? AND output = ? AND tv_id <> ?').get(host, output, req.params.id)) {
+        throw new UserError(409, 'taken', 'Another TV already uses that output.');
+      }
+      return tv;
+    };
+    check();
+    try {
+      await network.checkGateway(host);
+    } catch (err) {
+      if (err instanceof DeviceProblem) throw new UserError(409, 'no_answer', `The infrared sender at ${host} ${err.message}. Check its power, address and cable.`);
+      throw err;
+    }
+    const actor = ready(req, 'layout.edit');
+    const tv = check();
+    tx(db, () => {
+      db.prepare('DELETE FROM tv_links WHERE tv_id = ?').run(req.params.id);
+      db.prepare(
+        `INSERT INTO ir_links VALUES (?, ?, ?, ?)
+         ON CONFLICT(tv_id) DO UPDATE SET codes = excluded.codes, host = excluded.host, output = excluded.output`,
+      ).run(req.params.id, codes, host, output);
+      // Nobody knows the input until Viewpoint has picked one.
+      db.prepare("UPDATE tvs SET control = 'ir', power = ?, input = 0 WHERE id = ?").run(on ? 1 : 0, req.params.id);
+    });
+    writeLog(db, actor, `Connected a real TV to ${tv.name} by infrared`);
+    engine.reload();
+    return { ok: true };
+  });
+
+  app.delete<{ Params: { id: string } }>('/api/tvs/:id/link', async (req) => {
+    const actor = ready(req, 'layout.edit');
+    const removed = ['tv_links', 'ir_links'].map((table) => db.prepare(`DELETE FROM ${table} WHERE tv_id = ?`).run(req.params.id).changes);
+    if (!removed.some(Boolean)) throw new UserError(404, 'not_found', "That TV isn't connected.");
+    writeLog(db, actor, 'Disconnected a real TV');
+    engine.reload();
+    return { ok: true };
+  });
+
   // ---- Practice tools: only affect the simulated devices ----
 
   app.post<{ Params: { id: string } }>('/api/simulate/:id', async (req) => {
     ready(req, 'layout.edit');
     const body = parse(z.object({ action: z.enum(['offline', 'online', 'remote-power']) }), req.body);
-    if (!engine.hasDevice(req.params.id)) throw new UserError(404, 'not_found', 'That device no longer exists.');
+    if (!engine.isSimulated(req.params.id)) throw new UserError(404, 'not_found', 'Practice only works on pretend TVs.');
     if (body.action === 'remote-power') engine.sim.pressRemotePower(req.params.id);
     else engine.sim.setOffline(req.params.id, body.action === 'offline');
     await engine.poll();
