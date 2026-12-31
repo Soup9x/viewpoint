@@ -104,25 +104,6 @@ curl -k https://localhost:8080/api/certificate -o viewpoint.crt
 
 Putting [Cloudflare Access](https://developers.cloudflare.com/cloudflare-one/access-controls/) in front adds another sign-in before anyone reaches Viewpoint. We recommend it.
 
-### Find a game
-
-**Games** lists the day's games with their DIRECTV channel numbers. Pick a game, tap the TVs, and Viewpoint turns them on and switches them to DIRECTV. Then it shows the channel to set with the DIRECTV remote.
-
-| Part | Works now? |
-| --- | --- |
-| Finding a game and its channel | Yes, once an admin connects the listings below. Not tried with a real key yet. |
-| Turning the TVs on and switching them to DIRECTV | Yes, like any other input change. |
-| Changing the DIRECTV channel | No. DIRECTV has to give written permission first. |
-| EverPass games | No. EverPass has to approve access first. |
-
-To connect the listings:
-
-1. Get a paid key from [TheSportsDB](https://www.thesportsdb.com/pricing). Its free key returns only one game and isn't for daily use. Each business needs its own key.
-2. As an admin, open **Games**, choose **Connect game listings** and paste the key. Viewpoint asks TheSportsDB for US listings about once an hour. It sends nothing about your business.
-3. Choose **Set up** and check the channel numbers against your own box. Add your local ABC, CBS, FOX and NBC stations, and any regional sports channels you get.
-
-A listed game can still be blacked out in your area or missing from your package. In the demo, the games are made up.
-
 ### Add your speakers
 
 Open **Sound** and choose **Add speakers**. Viewpoint looks for Bluesound and HEOS speakers on your network. Tap one, check its name and room, and save. If yours isn't listed, choose **Enter an address**.
@@ -142,6 +123,25 @@ Open **Sound** and choose **Add speakers**. Viewpoint looks for Bluesound and HE
 - Play picks up whatever was on last. Choose the music in the maker's app.
 - **Undo** and presets cover TVs only, not sound.
 - Roles need **Change volume and music**. Roles you made before this was added don't have it, so turn it on under **People**.
+
+### Find a game
+
+**Games** lists the day's games with their DIRECTV channel numbers. Pick a game, tap the TVs, and Viewpoint turns them on and switches them to DIRECTV. Then it shows the channel to set with the DIRECTV remote.
+
+| Part | Works now? |
+| --- | --- |
+| Finding a game and its channel | Yes, once an admin connects the listings below. Not tried with a real key yet. |
+| Turning the TVs on and switching them to DIRECTV | Yes, like any other input change. |
+| Changing the DIRECTV channel | No. DIRECTV has to give written permission first. |
+| EverPass games | No. EverPass has to approve access first. |
+
+To connect the listings:
+
+1. Get a paid key from [TheSportsDB](https://www.thesportsdb.com/pricing). Its free key returns only one game and isn't for daily use. Each business needs its own key.
+2. As an admin, open **Games**, choose **Connect game listings** and paste the key. Viewpoint asks TheSportsDB for US listings about once an hour. It sends only the date and your key.
+3. Choose **Set up** and check the channel numbers against your own box. Add your local ABC, CBS, FOX and NBC stations, and any regional sports channels you get.
+
+A listed game can still be blacked out in your area or missing from your package. In the demo, the games are made up.
 
 ### Try your first real speaker
 
