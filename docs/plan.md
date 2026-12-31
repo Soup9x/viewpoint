@@ -21,7 +21,8 @@ Known gaps:
 - The search for speakers uses the makers' published methods (LSDP for BluOS, UPnP search for HEOS).
 - The BluOS document doesn't name the field that carries a multi-zone player's port. Viewpoint reads `port`. If a player's further zones are missing or repeated, enter their address and port by hand.
 - All HEOS zones added through one speaker are controlled through that speaker. If it's off, they all say "No answer".
-- Volume, mute, play and pause only. No choosing music, grouping, undo or presets.
+- Volume, mute, play and pause only. No choosing music or grouping. Undo covers sound only when a preset changed it.
+- Undoing a preset's sound notices changes made in Viewpoint since, but not ones made in the maker's own app.
 - BluOS documents mute both ways round. Viewpoint sends `mute=1` to mute, as the examples do, and shows what the player reports. Check it first on a real player.
 - Sonos's terms say commercial use may need an extra license. Ask Sonos before a business relies on it.
 
@@ -54,6 +55,18 @@ UniFi Play can't be controlled directly. Ubiquiti publishes no interface for it,
 - A phone that can't reach the server shows the browser's own error page. A service worker could show a friendlier one, once the certificate is trusted.
 - Screens were tested in Chromium at phone, tablet and computer sizes, not on real phones or iPads.
 
+## Schedules
+
+A schedule uses a preset or turns every TV off. It acts on the whole building under its own name in the activity log, through the same queues as people do. Starting a game at a set time is left for later, because channels are off at launch.
+
+Known gaps:
+
+- A TV or speaker that doesn't answer isn't tried again, and nobody is told unless they look. Alerts to a manager would fix the second part.
+- Nobody on the floor is warned before a closing schedule runs.
+- **Undo** doesn't cover what a schedule did.
+- Schedules rely on the server's clock being right. Viewpoint doesn't check it.
+- Tested with a pretend clock and simulated devices, never overnight on a real server.
+
 ## Phone app
 
 Viewpoint on a phone is the same web app, added to the Home Screen. A store app would need Apple and Google accounts, reviews and a separate release for every change, and would control nothing more. Look at this again only if staff need alerts while the app is closed.
@@ -71,8 +84,9 @@ Viewpoint is never opened to the internet directly. A Cloudflare tunnel is an op
 - Two-step sign-in: `src/server/two-step.ts`
 - Server console access, and what `redact` takes out of the log: `src/server/console.ts`, `src/server/server-log.ts`
 - Certificates, written out byte by byte: `src/server/tls.ts`
+- Undo, presets, queueing and polling when two people act at once: `src/server/engine.ts`, `src/server/presets.ts`
+- Time zones, clock changes and nights that end after midnight: `src/server/schedules.ts`
 - Trusted certificates and the Cloudflare token: `src/server/trusted.ts`, `src/server/acme.ts`, `src/server/cloudflare.ts`
-- Undo, presets, queueing and polling when two people act at once: `src/server/engine.ts`
 - Update and rollback: `deploy/install.sh`
 
 ## What each vendor allows

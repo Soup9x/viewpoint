@@ -102,6 +102,19 @@ const MIGRATIONS = [
     UNIQUE (host, output)
   ) STRICT;
   `,
+  // Sound in presets, and schedules.
+  `
+  ALTER TABLE presets ADD COLUMN sound TEXT NOT NULL DEFAULT '[]';
+  CREATE TABLE schedules (
+    id TEXT PRIMARY KEY, name TEXT NOT NULL,
+    preset_id TEXT REFERENCES presets(id) ON DELETE CASCADE,
+    days TEXT NOT NULL, time TEXT NOT NULL, active INTEGER NOT NULL,
+    handled INTEGER NOT NULL
+  ) STRICT;
+  CREATE TABLE special_days (
+    date TEXT PRIMARY KEY, name TEXT NOT NULL, closed INTEGER NOT NULL, changes TEXT NOT NULL
+  ) STRICT;
+  `,
 ];
 
 export function openDb(file: string): Db {

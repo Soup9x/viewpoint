@@ -10,6 +10,7 @@ import type {
   PlanPicture,
   Preset,
   PresetItem,
+  PresetSound,
   ScreenKind,
   ScreenView,
   Snapshot,
@@ -329,8 +330,16 @@ export class Engine {
       id: string;
       name: string;
       items: string;
+      sound: string;
     }[];
-    return rows.map((r) => ({ id: r.id, name: r.name, items: JSON.parse(r.items) as PresetItem[] }));
+    return rows.map((r) => ({
+      id: r.id, name: r.name, items: JSON.parse(r.items) as PresetItem[], sound: JSON.parse(r.sound) as PresetSound[],
+    }));
+  }
+
+  /** Every TV off, whatever has been added since. */
+  allOff(): PresetItem[] {
+    return [...this.screens.keys()].map((screenId) => ({ screenId, on: [], boxId: null, contentId: null }));
   }
 
   /** The current picture as preset items. Events end, so only channels are kept. */
@@ -403,17 +412,22 @@ export class Engine {
     return this.run(actor, plans, skipped, this.label(plans), confirmAudio);
   }
 
-  applyPreset(actor: Actor, presetId: string, confirmAudio: boolean): ApplyResult {
-    const preset = this.presets().find((p) => p.id === presetId);
-    if (!preset) throw new UserError(404, 'not_found', 'That preset no longer exists.');
-    const { plans, skipped } = this.planItems(actor, preset.items);
-    if (!plans.length && skipped.length) {
-      throw new UserError(403, 'not_applied', `Nothing changed. ${skipped[0]!.screen}: ${skipped[0]!.reason}.`);
-    }
-    return this.run(actor, plans, skipped, `Preset ${preset.name}`, confirmAudio);
+  /** Sets TVs to a saved picture. See `Presets`, which adds the sound. */
+  applyItems(actor: Actor, items: PresetItem[], label: string, confirmAudio: boolean, resend = false): ApplyResult {
+    const { plans, skipped } = this.planItems(actor, items, resend);
+    return this.run(actor, plans, skipped, label, confirmAudio);
   }
 
-  undo(actor: Actor, batchId: string, confirmAudio: boolean): ApplyResult {
+  /** An undo step with no TVs in it, for a preset that only changed the sound. */
+  openBatch(actor: Actor, label: string): string {
+    const batch: Batch = { id: newId('b'), userId: actor.id, label, at: Date.now(), before: [] };
+    this.batches.set(actor.id, batch);
+    this.changed();
+    return batch.id;
+  }
+
+  /** `more`: something besides TVs will be undone too, so it's fine if no TV changes. */
+  undo(actor: Actor, batchId: string, confirmAudio: boolean, more = false): ApplyResult {
     const batch = this.batches.get(actor.id);
     if (!batch || batch.id !== batchId || Date.now() - batch.at > UNDO_WINDOW) {
       throw new UserError(409, 'too_late', "That change can't be undone any more.");
@@ -427,7 +441,7 @@ export class Engine {
     }
     const { plans, skipped } = this.planItems(actor, fresh);
     const all = [...moved, ...skipped];
-    if (!plans.length) {
+    if (!plans.length && !more) {
       const why = all[0];
       throw new UserError(409, 'too_late', why ? `Not undone. ${why.screen}: ${why.reason}.` : 'Nothing to undo.');
     }
@@ -448,14 +462,17 @@ export class Engine {
     return { plans, skipped };
   }
 
-  /** Turns saved pictures into plans. Used by presets and undo. */
-  private planItems(actor: Actor, items: PresetItem[]) {
+  /**
+   * Turns saved pictures into plans. Used by presets, schedules and undo.
+   * `resend` also sends power to TVs that seem right already but can't confirm it, for when nobody is there to look.
+   */
+  private planItems(actor: Actor, items: PresetItem[], resend = false) {
     const plans: Plan[] = [];
     const skipped: ApplyResult['skipped'] = [];
     for (const item of items) {
       const screen = this.screens.get(item.screenId);
       if (!screen) continue;
-      const power = screen.tvs.map((tv) => ({ tv, on: item.on.includes(tv.id) })).filter((p) => p.on !== ahead(p.tv).power);
+      const power = screen.tvs.map((tv) => ({ tv, on: item.on.includes(tv.id) })).filter((p) => p.on !== ahead(p.tv).power || (resend && !(p.tv.sure && p.tv.online)));
       const box = screen.boxes.find((b) => b.id === item.boxId) ?? null;
       const on = item.on.length > 0;
       const live = this.channels && item.contentId ? describe(catalogAt(Date.now()), item.contentId) : null;
