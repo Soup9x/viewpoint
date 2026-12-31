@@ -50,10 +50,10 @@ export function App() {
   if (!session.me) return <SignIn session={session} onDone={refresh} />;
   if (session.me.mustChangePassword) return <ForcedPassword onDone={refresh} />;
   if (session.me.mustSetUpTwoStep) return <ForcedTwoStep onDone={refresh} />;
-  return <Shell key={session.me.id} me={session.me} onTablet={session.tablet !== null} fingerprint={session.certificate?.fingerprint ?? null} refresh={refresh} />;
+  return <Shell key={session.me.id} me={session.me} onTablet={session.tablet !== null} fingerprint={session.certificate?.fingerprint ?? null} addressProblem={session.addressProblem} trustedName={session.trustedName} refresh={refresh} />;
 }
 
-function Shell({ me, onTablet, fingerprint, refresh }: { me: Me; onTablet: boolean; fingerprint: string | null; refresh: () => void }) {
+function Shell({ me, onTablet, fingerprint, addressProblem, trustedName, refresh }: { me: Me; onTablet: boolean; fingerprint: string | null; addressProblem: string | null; trustedName: string | null; refresh: () => void }) {
   const { snapshot, connected } = useLive(refresh);
   const { command, notify, layer } = useCommands();
   const [page, setPage] = useState(pageFromHash);
@@ -126,7 +126,8 @@ function Shell({ me, onTablet, fingerprint, refresh }: { me: Me; onTablet: boole
           </button>
         </header>
         {!connected && <p className="banner bad" role="alert">Lost the connection to Viewpoint. What you see may be out of date. Reconnecting.</p>}
-        {snapshot.simulated && <p className="banner">Practice mode: everything here is simulated.</p>}
+        {addressProblem && <p className="banner bad" role="alert"><a href="#setup">{addressProblem}</a></p>}
+        {snapshot.simulated && <p className="banner">Practice mode: the TVs here are simulated.</p>}
         <main className={`page page-${current}`}>{content[current]}</main>
         <nav className="tabbar" aria-label="Pages">
           {pages.filter((p) => p.icon !== 'more').map((p) => link(p))}
@@ -146,7 +147,7 @@ function Shell({ me, onTablet, fingerprint, refresh }: { me: Me; onTablet: boole
           </footer>
         </Dialog>
       )}
-      {onPhone && <OnPhone ownCertificate={fingerprint !== null} onClose={() => setOnPhone(false)} />}
+      {onPhone && <OnPhone trustedName={trustedName} ownCertificate={fingerprint !== null} onClose={() => setOnPhone(false)} />}
     </Ctx>
   );
 }

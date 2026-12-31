@@ -95,8 +95,8 @@ export class Monitor {
     const every = snapshot.screens.flatMap((s) =>
       s.tvs.map((t) => ({ ...t, label: s.kind === 'group' ? `${s.name}, ${t.name}` : s.name })),
     );
-    // Once any TV is real, a practice one must not count as answering. TVs say which they are after #3.
-    const all = snapshot.simulated ? every : every.filter((t: { id: string; simulated?: boolean }) => !t.simulated);
+    // Once any TV is real, a practice one must not count as answering.
+    const all = snapshot.simulated ? every : every.filter((t) => !t.simulated);
     // Infrared is one-way, so "answering" would be a guess.
     const twoWay = all.filter((t) => t.control !== 'ir');
     return { twoWay, silent: twoWay.filter((t) => !t.online), lastSent: all.length - twoWay.length, practice: every.length - all.length };
