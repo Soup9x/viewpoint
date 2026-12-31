@@ -2,7 +2,7 @@
 
 Viewpoint is a self-hosted web app for a bar or restaurant. Staff see every TV on an overhead drawing of the building and control it from a phone, tablet or computer. Launch covers **power and inputs**. Channels come later.
 
-**Status: development trial.** Every TV and box is simulated. No real driver exists yet, and nothing has been tested on real hardware.
+**Status: development trial.** LG, Sony and Samsung business TVs can be connected over the local network, and others by infrared through a Global Caché sender (`src/server/drivers/`). Speakers have their own code in `src/server/audio/`. Everything else is simulated, and nothing has been tested on real hardware.
 
 - `README.md`: running, installing and code layout
 - `docs/plan.md`: phases, open work, known gaps, and what each vendor allows
@@ -75,6 +75,7 @@ GitHub's own check may sit in the queue without starting, so state your local re
 
 - Node runs the TypeScript directly: use `.ts` in import paths, and no enums, namespaces or constructor parameter properties.
 - New hardware goes behind `TvDriver` or `BoxDriver` in `src/server/devices.ts`. The rest of the app shouldn't know the brand.
+- A new TV brand implements `Protocol` in `src/server/drivers/lan.ts` and gets a pretend TV in `tests/tvs.ts` that speaks its protocol.
 - Commands to one screen run one at a time through the engine's queue. Don't call a driver from anywhere else.
 - Write interface text in plain words for busy bar staff. Every status needs a word or icon, not just a color.
 - Test behavior people rely on: permissions, undo, "Last sent" and what gets contacted.

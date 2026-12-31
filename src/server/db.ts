@@ -86,6 +86,22 @@ const MIGRATIONS = [
     address TEXT NOT NULL, ref TEXT NOT NULL, sort INTEGER NOT NULL
   ) STRICT;
   `,
+  // Real TVs on the network. A TV without a row here is simulated.
+  `
+  CREATE TABLE tv_links (
+    tv_id TEXT PRIMARY KEY REFERENCES tvs(id) ON DELETE CASCADE,
+    protocol TEXT NOT NULL, host TEXT NOT NULL UNIQUE,
+    secret TEXT, macs TEXT NOT NULL, model TEXT NOT NULL
+  ) STRICT;
+  `,
+  // Real TVs reached by infrared, through one output of a gateway on the network.
+  `
+  CREATE TABLE ir_links (
+    tv_id TEXT PRIMARY KEY REFERENCES tvs(id) ON DELETE CASCADE,
+    codes TEXT NOT NULL, host TEXT NOT NULL, output INTEGER NOT NULL,
+    UNIQUE (host, output)
+  ) STRICT;
+  `,
 ];
 
 export function openDb(file: string): Db {

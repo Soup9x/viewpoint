@@ -99,22 +99,32 @@ fi
 
 ip=$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -n1 || true)
 [ -n "$ip" ] || ip=$(hostname -I 2>/dev/null | cut -d' ' -f1 || true)
-# The container can't see the server's own addresses, and the certificate has to name them.
+# The certificate has to name the server's addresses.
 hosts=$({ echo "$ip"; hostname; hostname -I; } 2>/dev/null | tr -s ' \n' ',,' || true)
 
 tz=$(timedatectl show -p Timezone --value 2>/dev/null || cat /etc/timezone 2>/dev/null || true)
+# Shares the server's own network. Waking a sleeping TV is a broadcast, which can't leave Docker's private one.
+# Linux keeps ports below 1024 for root. For those the container starts as root just long enough to become
+# the ordinary user, keeping only the right to open such a port.
 start() {
+  local low=() run=()
+  if [ "$port" -lt 1024 ]; then
+    local as_node='setpriv --reuid node --regid node --clear-groups'
+    low=(--user root --cap-add NET_BIND_SERVICE --cap-add SETUID --cap-add SETGID --health-cmd "$as_node node src/server/health.ts")
+    run=($as_node --inh-caps=-all,+net_bind_service --ambient-caps=-all,+net_bind_service
+      node --disable-warning=ExperimentalWarning src/server/main.ts --lan)
+  fi
   d run -d --name "$NAME" --init --restart unless-stopped \
     --label com.havron.viewpoint=1 --label "com.havron.viewpoint.port=$port" \
-    -p "$port:8080" -v "$VOLUME:/data" -e "TZ=${tz:-UTC}" -e "VIEWPOINT_HOSTS=$hosts" \
-    --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges \
+    --network host -e "PORT=$port" -v "$VOLUME:/data" -e "TZ=${tz:-UTC}" -e "VIEWPOINT_HOSTS=$hosts" \
+    --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges ${low[@]+"${low[@]}"} \
     --log-opt max-size=10m --log-opt max-file=3 \
-    "$IMAGE" >/dev/null
+    "$IMAGE" ${run[@]+"${run[@]}"} >/dev/null
 }
 healthy() {
   local i
   for i in $(seq 1 30); do
-    if d exec "$NAME" node src/server/health.ts >/dev/null 2>&1; then return 0; fi
+    if d exec -u node "$NAME" node src/server/health.ts >/dev/null 2>&1; then return 0; fi
     sleep 1
   done
   return 1
@@ -173,7 +183,11 @@ echo
 echo "  Open:        https://${ip:-this-server}:$port"
 if [ -n "$code" ]; then echo "  Setup code:  $code"; fi
 echo
-echo 'It starts again by itself when the server restarts. All TVs are still simulated.'
+if grep -qs '^ENABLED=yes' /etc/ufw/ufw.conf; then
+  echo "This server's firewall is on. If other devices can't open the address, run: sudo ufw allow $port/tcp"
+  echo
+fi
+echo 'It starts again by itself when the server restarts. Every TV is simulated until you connect a real one in Setup.'
 echo
 echo 'Your browser will warn you the first time, because the certificate was made on this server.'
 echo 'Choose to continue. To stop the warning on a device, sign in, open your name and choose Trust this device.'

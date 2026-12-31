@@ -1,6 +1,6 @@
 /**
  * The way back in when the only admin loses both their phone and their recovery codes.
- * It needs access to the server itself: docker exec viewpoint node src/server/reset-two-step.ts <username>
+ * It needs access to the server itself: docker exec -u node viewpoint node src/server/reset-two-step.ts <username>
  */
 import { existsSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
