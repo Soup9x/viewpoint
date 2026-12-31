@@ -13,6 +13,7 @@ See your whole bar from above, tap a TV, and turn it on or off or switch its inp
 - **Shows your bar from above.** Draw the rooms, bar counter, tables and doors, then put each TV where it really hangs.
 - **Controls one TV or all of them.** Tap a few TVs, a room name or **Select all**, then pick power or an input. **Undo** takes back your last change.
 - **Turns the sound up and down.** Set the volume, mute, or pause the music for each set of speakers.
+- **Finds the game.** Pick a game and the TVs that should show it. Viewpoint switches them to DIRECTV and tells you which channel to set on the box. [It can't change the channel itself yet.](#find-a-game)
 - **Saves your favorites.** Presets set many TVs in one tap, such as opening or closing.
 - **Gives everyone the right access.** You decide what each role can do, and the activity log shows who changed what.
 - **Keeps sign-ins safe.** Every connection is encrypted, and two-step sign-in is there for anyone who wants it. An admin can require it.
@@ -103,6 +104,25 @@ curl -k https://localhost:8080/api/certificate -o viewpoint.crt
 
 Putting [Cloudflare Access](https://developers.cloudflare.com/cloudflare-one/access-controls/) in front adds another sign-in before anyone reaches Viewpoint. We recommend it.
 
+### Find a game
+
+**Games** lists the day's games with their DIRECTV channel numbers. Pick a game, tap the TVs, and Viewpoint turns them on and switches them to DIRECTV. Then it shows the channel to set with the DIRECTV remote.
+
+| Part | Works now? |
+| --- | --- |
+| Finding a game and its channel | Yes, once an admin connects the listings below. Not tried with a real key yet. |
+| Turning the TVs on and switching them to DIRECTV | Yes, like any other input change. |
+| Changing the DIRECTV channel | No. DIRECTV has to give written permission first. |
+| EverPass games | No. EverPass has to approve access first. |
+
+To connect the listings:
+
+1. Get a paid key from [TheSportsDB](https://www.thesportsdb.com/pricing). Its free key returns only one game and isn't for daily use. Each business needs its own key.
+2. As an admin, open **Games**, choose **Connect game listings** and paste the key. Viewpoint asks TheSportsDB for US listings about once an hour. It sends nothing about your business.
+3. Choose **Set up** and check the channel numbers against your own box. Add your local ABC, CBS, FOX and NBC stations, and any regional sports channels you get.
+
+A listed game can still be blacked out in your area or missing from your package. In the demo, the games are made up.
+
 ### Add your speakers
 
 Open **Sound** and choose **Add speakers**. Viewpoint looks for Bluesound and HEOS speakers on your network. Tap one, check its name and room, and save. If yours isn't listed, choose **Enter an address**.
@@ -192,6 +212,7 @@ Certificates and the key that protects two-step and Sonos secrets are in `data/k
 - `src/server/engine.ts`: checks every command, sends it, tracks what each device reports, and handles undo and presets
 - `src/server/devices.ts`: the small interface each device driver implements, and the simulator behind it today
 - `src/server/audio`: speakers. `engine.ts` checks and queues commands, with one driver file per maker
+- `src/server/games`: game listings and DIRECTV channel numbers. It never contacts a box
 - `src/server/auth.ts`: passwords, PINs, sessions, roles
 - `src/server/two-step.ts`: authenticator codes, recovery codes and who must use them
 - `src/server/tls.ts`: the certificates, and sending plain connections to HTTPS

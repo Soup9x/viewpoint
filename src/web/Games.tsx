@@ -216,7 +216,7 @@ function Settings({ onClose }: { onClose: () => void }) {
       {saved && (
         <form onSubmit={(e) => { e.preventDefault(); void run(save); }}>
           <h3>DIRECTV channel numbers</h3>
-          <p className="muted">National channels are filled in. Check them on your own box, and add your local stations and any regional sports channels you get. Leave a channel empty if you don't have it.</p>
+          <p className="muted">National channels fill in by themselves once they appear in the listings. Check them on your own box, and add your local stations and any regional sports channels you get. Leave a channel empty if you don't have it.</p>
           <div className="channel-numbers">
             {saved.channels.map((c) => (
               <label key={c.name}>
