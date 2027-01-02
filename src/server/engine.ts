@@ -19,7 +19,7 @@ import { BOX_LABEL } from '../shared/types.ts';
 import type { Actor } from './auth.ts';
 import { catalogAt, contentFits, describe } from './catalog.ts';
 import { getSetting, newId, writeLog, type Db } from './db.ts';
-import { DeviceProblem, type BoxDriver, type Simulator, type TvDriver, type TvReading } from './devices.ts';
+import { DeviceProblem, NOT_CONNECTED, type BoxDriver, type Simulator, type TvDriver, type TvReading } from './devices.ts';
 import type { TvLink, TvNetwork } from './drivers/index.ts';
 import { UserError } from './errors.ts';
 import { Vault } from './vault.ts';
@@ -39,7 +39,8 @@ interface Tv {
   aim: { power: boolean; input: number } | null;
   /** False when the state is only the last command sent. */
   sure: boolean;
-  simulated: boolean;
+  /** False until someone connects the real TV. Everything skips it until then. */
+  connected: boolean;
   online: boolean;
   driver: TvDriver;
 }
@@ -93,12 +94,16 @@ interface Plan {
 /** What a device is heading for: checks made while a command is on its way must not use the old state. */
 const ahead = <S,>(device: S & { aim: S | null }): S => device.aim ?? device;
 
+const NOT_YET = "it isn't connected yet";
+const connected = (screen: Screen) => screen.tvs.filter((t) => t.connected);
+
 export class Engine {
-  readonly sim: Simulator;
+  /** Pretend devices, in the demo and tests only. Null in a real install, where a TV nobody connected does nothing. */
+  readonly sim: Simulator | null;
   /** Off: power and inputs only, and no box is ever contacted. */
   readonly channels: boolean;
   private db: Db;
-  /** How to reach real TVs. Null in the demo, where every TV is simulated. */
+  /** How to reach real TVs. Null in the demo. */
   readonly network: TvNetwork | null;
   private vault: Vault;
   private real = new Map<string, { link: string; driver: TvDriver }>();
@@ -110,9 +115,10 @@ export class Engine {
   private listeners = new Set<() => void>();
 
   /** Without a vault, connections to real TVs only last until a restart. */
-  constructor(db: Db, sim: Simulator, { channels = false, network = null, vault = new Vault(randomBytes(32)) }: { channels?: boolean; network?: TvNetwork | null; vault?: Vault } = {}) {
+  constructor(db: Db, sim: Simulator | null, { channels = false, network = null, vault = new Vault(randomBytes(32)) }: { channels?: boolean; network?: TvNetwork | null; vault?: Vault } = {}) {
     this.db = db;
-    this.channels = channels;
+    // There's no code for real boxes yet, only pretend ones.
+    this.channels = channels && sim !== null;
     this.network = network;
     this.vault = vault;
     this.sim = sim;
@@ -207,14 +213,16 @@ export class Engine {
             const real = link && this.realDriver(tvId, link, t.power !== 1);
             // A real TV is only believed once it has answered.
             if (real?.fresh) Object.assign(known, { power: t.power === 1, input: t.input, sure: false, online: true });
-            if (!real) known.sure = control !== 'ir';
+            if (!real && this.sim) known.sure = control !== 'ir';
+            // Nobody knows what this TV is doing, so don't say it's on.
+            if (!real && !this.sim) Object.assign(known, { power: false, sure: false, online: true });
             return Object.assign(known, {
               id: tvId,
               name: t.name as string,
               brand: t.brand as Brand,
               control,
-              simulated: !real,
-              driver: real?.driver ?? this.sim.tv(tvId, control, { power: known.power, input: known.input }),
+              connected: Boolean(real || this.sim),
+              driver: real?.driver ?? this.sim?.tv(tvId, control, { power: known.power, input: known.input }) ?? NOT_CONNECTED,
             });
           });
         screen.boxes = boxes
@@ -230,7 +238,7 @@ export class Engine {
               kind: b.kind as BoxKind,
               input: b.input as number,
               control,
-              driver: this.sim.box(boxId, control, { contentId: known.contentId }),
+              driver: this.sim?.box(boxId, control, { contentId: known.contentId }) ?? NOT_CONNECTED,
             });
           });
         return [id, screen];
@@ -258,7 +266,7 @@ export class Engine {
 
   private activeBox(screen: Screen, state: (tv: Tv) => { power: boolean; input: number } = (tv) => tv): Box | null {
     // A group shares one feed, so any of its TVs answers for all of them.
-    const tvs = screen.tvs.map(state);
+    const tvs = connected(screen).map(state);
     const tv = tvs.find((t) => t.power) ?? tvs[0];
     return screen.boxes.find((b) => b.input === tv?.input) ?? null;
   }
@@ -291,7 +299,7 @@ export class Engine {
         control: t.control,
         power: t.power,
         sure: t.sure,
-        simulated: t.simulated,
+        connected: t.connected,
         online: t.online,
       })),
       boxes: s.boxes.map((b) => ({
@@ -304,15 +312,18 @@ export class Engine {
         playing: this.channels ? describe(catalog, b.contentId) : null,
       })),
       activeBoxId: this.activeBox(s)?.id ?? null,
-      inputSure: s.tvs.every((t) => t.sure),
+      inputSure: connected(s).every((t) => t.sure),
       busy: s.pending > 0,
       error: s.error,
-      can: { change: this.may(actor, s, 'screens.change'), power: this.may(actor, s, 'screens.power') },
+      can: {
+        change: connected(s).length > 0 && this.may(actor, s, 'screens.change'),
+        power: connected(s).length > 0 && this.may(actor, s, 'screens.power'),
+      },
     }));
     const batch = this.batches.get(actor.id);
     return {
       siteName: getSetting(this.db, 'siteName') ?? 'Viewpoint',
-      simulated: screens.length > 0 && screens.every((s) => s.tvs.every((t) => t.simulated)),
+      demo: this.sim !== null,
       channels: this.channels,
       now,
       areas: this.areas,
@@ -342,11 +353,11 @@ export class Engine {
     return [...this.screens.keys()].map((screenId) => ({ screenId, on: [], boxId: null, contentId: null }));
   }
 
-  /** The current picture as preset items. Events end, so only channels are kept. */
+  /** The current picture as preset items. Events end, so only channels are kept. A TV that isn't connected has no picture to keep. */
   capturePreset(screenIds: string[]): PresetItem[] {
     return screenIds.flatMap((id) => {
       const screen = this.screens.get(id);
-      if (!screen) return [];
+      if (!screen || !connected(screen).length) return [];
       const item = this.capture(screen);
       return [{ ...item, contentId: this.channels && item.contentId?.startsWith('ch:') ? item.contentId : null }];
     });
@@ -379,13 +390,15 @@ export class Engine {
       if (playing.ended) return no("that event isn't live");
     }
 
-    const targets = change.tvIds ? screen.tvs.filter((t) => change.tvIds!.includes(t.id)) : screen.tvs;
+    const asked = change.tvIds ? screen.tvs.filter((t) => change.tvIds!.includes(t.id)) : screen.tvs;
+    const targets = asked.filter((t) => t.connected);
+    if (asked.length && !targets.length) return no(NOT_YET);
     let power: Plan['power'] = [];
     if (change.power !== undefined) {
       power = targets.map((tv) => ({ tv, on: change.power! }));
-    } else if (wantsPicture && screen.tvs.every((t) => !ahead(t).power)) {
+    } else if (wantsPicture && connected(screen).every((t) => !ahead(t).power)) {
       if (!this.may(actor, screen, 'screens.power')) return no("it's off, and your role can't turn it on");
-      power = screen.tvs.map((tv) => ({ tv, on: true }));
+      power = connected(screen).map((tv) => ({ tv, on: true }));
     }
     if (!power.length && !box) return no('there was nothing to change');
     return { screen, power, box, contentId };
@@ -472,7 +485,11 @@ export class Engine {
     for (const item of items) {
       const screen = this.screens.get(item.screenId);
       if (!screen) continue;
-      const power = screen.tvs.map((tv) => ({ tv, on: item.on.includes(tv.id) })).filter((p) => p.on !== ahead(p.tv).power || (resend && !(p.tv.sure && p.tv.online)));
+      if (screen.tvs.length && !connected(screen).length) {
+        skipped.push({ screen: screen.name, reason: NOT_YET });
+        continue;
+      }
+      const power = connected(screen).map((tv) => ({ tv, on: item.on.includes(tv.id) })).filter((p) => p.on !== ahead(p.tv).power || (resend && !(p.tv.sure && p.tv.online)));
       const box = screen.boxes.find((b) => b.id === item.boxId) ?? null;
       const on = item.on.length > 0;
       const live = this.channels && item.contentId ? describe(catalogAt(Date.now()), item.contentId) : null;
@@ -643,7 +660,7 @@ export class Engine {
         const version = screen.version;
         const before = JSON.stringify(this.pollState(screen));
         const seen = await Promise.all(
-          [...screen.tvs, ...(this.channels ? screen.boxes : [])].map(async (device) => {
+          [...connected(screen), ...(this.channels ? screen.boxes : [])].map(async (device) => {
             try {
               return { device, online: true, state: await device.driver.read(), problem: null };
             } catch (err) {
@@ -691,10 +708,5 @@ export class Engine {
   /** Resolves when every command sent so far has finished. */
   async idle() {
     await Promise.all([...this.screens.values()].map((s) => s.queue));
-  }
-
-  /** Whether this is a pretend device, so practice tools may play with it. */
-  isSimulated(id: string) {
-    return [...this.screens.values()].some((s) => s.tvs.some((t) => t.id === id && t.simulated) || s.boxes.some((b) => b.id === id));
   }
 }

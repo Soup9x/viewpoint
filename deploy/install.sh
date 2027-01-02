@@ -187,7 +187,7 @@ if grep -qs '^ENABLED=yes' /etc/ufw/ufw.conf; then
   echo "This server's firewall is on. If other devices can't open the address, run: sudo ufw allow $port/tcp"
   echo
 fi
-echo 'It starts again by itself when the server restarts. Every TV is simulated until you connect a real one in Setup.'
+echo 'It starts again by itself when the server restarts. Add and connect your TVs in Setup.'
 echo
 echo 'Your browser will warn you the first time, because the certificate was made on this server.'
 echo 'Choose to continue. To stop the warning on a device, sign in, open your name and choose Trust this device.'

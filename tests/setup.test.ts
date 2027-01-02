@@ -11,6 +11,9 @@ test('a new install has one admin, who creates the roles and the people', async 
   expect((await admin.call('POST', '/api/setup', { ...account, code: 'wrong' })).status).toBe(403);
   expect((await admin.call('POST', '/api/setup', { ...account, code: t.setupCode })).status).toBe(200);
 
+  // No made-up bar: one empty room, and no pretend TVs.
+  expect(await admin.state()).toMatchObject({ demo: false, screens: [], presets: [] });
+
   const first = (await admin.call('GET', '/api/users')).body;
   expect(first.users.map((u: { roleId: string }) => u.roleId)).toEqual(['admin']);
   expect(first.roles.map((r: { id: string }) => r.id)).toEqual(['admin']);

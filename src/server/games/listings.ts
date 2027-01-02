@@ -96,7 +96,7 @@ export class Listings {
 
   /** Tries the key before saving it. */
   async connect(key: string) {
-    if (this.sample) throw new UserError(409, 'practice', "Practice mode only shows made-up games, so it can't connect.");
+    if (this.sample) throw new UserError(409, 'demo', "The demo only shows made-up games, so it can't connect.");
     if (key === '3' || key === '123') {
       throw new UserError(400, 'invalid', 'That is the free test key, which only returns one game. Use the key from a paid plan.');
     }

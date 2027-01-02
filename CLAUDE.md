@@ -2,7 +2,7 @@
 
 Viewpoint is a self-hosted web app for a bar or restaurant. Staff see every TV on an overhead drawing of the building and control it from a phone, tablet or computer. Launch covers **power and inputs**. Channels come later.
 
-**Status: development trial.** LG, Sony and Samsung business TVs can be connected over the local network, and others by infrared through a Global Caché sender (`src/server/drivers/`). Speakers have their own code in `src/server/audio/`. Everything else is simulated, and nothing has been tested on real hardware.
+**Status: development trial.** LG, Sony and Samsung business TVs can be connected over the local network, and others by infrared through a Global Caché sender (`src/server/drivers/`). Speakers have their own code in `src/server/audio/`. A TV nobody has connected says "Not connected" and does nothing. Only the demo (`npm run demo`) and the tests have pretend devices. Nothing has been tested on real hardware.
 
 - `README.md`: running, installing and code layout
 - `docs/plan.md`: phases, open work, known gaps, and what each vendor allows
@@ -12,7 +12,7 @@ Viewpoint is a self-hosted web app for a bar or restaurant. Staff see every TV o
 1. **Only send control commands.** Never copy, record, restream or draw over video.
 2. **Respect vendor limits** in `docs/plan.md`. In short: no DIRECTV network control without DIRECTV's written permission, no Roku network control, and EverPass only through its official API with approved access. Infrared is the fallback.
 3. **Never show a guess as fact.** Infrared can't report back, so its state is always labelled "Last sent".
-4. **At launch, boxes are never contacted.** Channel code runs only with `--channels`. A test guards this.
+4. **At launch, boxes are never contacted.** Channel code runs only with `--channels`, and only in the demo. A test guards this.
 5. **The server decides permissions.** Hiding a button is not a check.
 6. **This repository is public.** Anyone can read every branch, commit, pull request, comment, picture and check log, and deleting something later doesn't take it back. See [What never goes on GitHub](#what-never-goes-on-github).
 
@@ -25,7 +25,7 @@ This covers code, tests, commit messages, branch names, pull requests, comments,
 - **Its network:** real IP or MAC addresses, host and domain names, Wi-Fi names, serial numbers, firewall details.
 - **Secrets, in any form:** passwords, PINs, tokens, API keys, private keys, certificates and their fingerprints, password hashes, setup or recovery codes, and QR codes from a real install. Also databases, logs and anything from a server's data folder.
 
-Use made-up data: `example.com` names, `192.168.1.x` addresses, and pictures only from the practice mode or a throwaway install (`docs/screenshots.mjs`).
+Use made-up data: `example.com` names, `192.168.1.x` addresses, and pictures only from the demo or a throwaway install (`docs/screenshots.mjs`).
 
 Before every push, read the whole diff and look at every new picture. **If something slips through, don't quietly delete it.** Tell the repo owner right away, without repeating it on GitHub. A leaked secret has to be replaced, because removing it isn't enough.
 

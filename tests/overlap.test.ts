@@ -60,7 +60,7 @@ test('editing the floor plan does not lose a command that is on its way', async 
 
 test('editing the floor plan does not hide a TV that is not answering', async () => {
   const b = await t.as('shift');
-  t.engine.sim.setOffline('bar-1-tv', true);
+  t.sim.setOffline('bar-1-tv', true);
   await b.apply([{ screenId: 'bar-1', power: false }]);
   await t.engine.idle();
   t.engine.reload();
@@ -76,8 +76,8 @@ test('a removed TV is not contacted by a command that was still waiting', async 
   expect((await b.call('DELETE', '/api/screens/bar-1')).status).toBe(200);
   await new Promise((r) => setTimeout(r, 5));
   const contacted: string[] = [];
-  const reach = t.engine.sim['reach'].bind(t.engine.sim);
-  t.engine.sim['reach'] = (id, control) => {
+  const reach = t.sim['reach'].bind(t.sim);
+  t.sim['reach'] = (id, control) => {
     contacted.push(id);
     return reach(id, control);
   };
@@ -90,7 +90,7 @@ test('one silent TV in a group does not stop another with the same name', async 
   const b = await t.as('shift');
   t.db.exec("UPDATE tvs SET name = 'TV' WHERE screen_id = 'big-four'");
   t.engine.reload();
-  t.engine.sim.setOffline('big-four-tv1', true);
+  t.sim.setOffline('big-four-tv1', true);
   const input = vi.spyOn(t.engine['screens'].get('big-four')!.tvs[1]!.driver, 'setInput');
   await b.apply([{ screenId: 'big-four', power: true, boxId: 'big-four-everpass' }], true);
   await t.engine.idle();

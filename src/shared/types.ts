@@ -128,8 +128,8 @@ export interface TvView {
   /** False when the state is only the last command sent, not a reading. */
   sure: boolean;
   online: boolean;
-  /** A pretend TV: nothing real is controlled. */
-  simulated: boolean;
+  /** False until someone connects the real TV in Setup. Nothing is sent to it, and its state is unknown. */
+  connected: boolean;
 }
 
 export interface Playing {
@@ -267,8 +267,8 @@ export interface UndoInfo {
 
 export interface Snapshot {
   siteName: string;
-  /** Every TV here is a pretend one. */
-  simulated: boolean;
+  /** Started with `--demo`: every TV here is a pretend one. */
+  demo: boolean;
   /** Channel and event picking. Off at launch, when Viewpoint only talks to the TVs. */
   channels: boolean;
   now: number;
@@ -383,6 +383,12 @@ export interface UserRow {
   active: boolean;
   hasPin: boolean;
   twoStep: boolean;
+}
+
+/** Names of what's left of the made-up bar that older versions put in new installs. */
+export interface SampleLeft {
+  tvs: string[];
+  presets: string[];
 }
 
 export interface TabletRow {

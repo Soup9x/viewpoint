@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { DeviceProblem, NoAnswer, Simulator } from '../src/server/devices.ts';
+import { DeviceProblem, NoAnswer } from '../src/server/devices.ts';
 import type { TvNetwork } from '../src/server/drivers/index.ts';
 import { checkGateway, InfraredTv } from '../src/server/drivers/infrared.ts';
 import { LanTv } from '../src/server/drivers/lan.ts';
@@ -49,9 +49,7 @@ test('connect a TV, then control it like any other', async () => {
   const admin = await t.as('admin');
   tv.input = 2;
   expect((await admin.call('POST', '/api/tvs/bar-1-tv/link', link)).body).toEqual({ model: 'Sony FW-55TEST', canWake: true });
-  // What the TV says replaces what the practice TV was doing.
-  expect(await admin.screen('bar-1')).toMatchObject({ activeBoxId: 'bar-1-everpass', tvs: [{ simulated: false, sure: true, online: true }] });
-  expect((await admin.state()).simulated).toBe(false);
+  expect(await admin.screen('bar-1')).toMatchObject({ activeBoxId: 'bar-1-everpass', tvs: [{ connected: true, sure: true, online: true }] });
 
   const shift = await t.as('shift');
   await shift.apply([{ screenId: 'bar-1', boxId: 'bar-1-directv' }]);
@@ -105,7 +103,7 @@ test("a copied database doesn't give away a TV's key, and one restored without i
   const { secret } = t.db.prepare('SELECT secret FROM tv_links').get() as { secret: string };
   expect(secret + Buffer.from(secret, 'base64').toString('latin1')).not.toContain(KEY);
   const before = tv.heard.length;
-  const restored = new Engine(t.db, new Simulator(0), { network });
+  const restored = new Engine(t.db, null, { network });
   await restored.poll();
   expect(restored['screens'].get('bar-1')!.error).toBe('Bar 1 needs to be connected again in Setup');
   expect(tv.heard.length).toBe(before);
@@ -117,7 +115,7 @@ test('failing to connect says why and changes nothing', async () => {
   network.pair = () => Promise.reject(new NoAnswer());
   expect((await admin.call('POST', '/api/tvs/bar-1-tv/link', link)).body.message).toContain('Nothing answered');
   expect((await admin.call('GET', '/api/tv-links')).body).toEqual([]);
-  expect((await admin.screen('bar-1')).tvs[0]!.simulated).toBe(true);
+  expect((await admin.screen('bar-1')).tvs[0]!.connected).toBe(false);
 });
 
 test('the demo never reaches the network', async () => {
@@ -160,16 +158,84 @@ test('a TV that leaves the network when turned off reads "Last sent", and undo s
   expect((await admin.state()).undo?.batchId).toBe(body.batchId);
 });
 
-test('practice tools leave real TVs alone, and disconnecting brings practice back', async () => {
+test('a TV nobody connected does nothing and claims nothing', async () => {
   const admin = await t.as('admin');
-  await admin.call('POST', '/api/tvs/bar-1-tv/link', link);
+  expect((await admin.state()).demo).toBe(false);
+  expect(await admin.screen('bar-1')).toMatchObject({
+    activeBoxId: null, error: null, can: { power: false, change: false }, tvs: [{ connected: false, power: false, sure: false }],
+  });
+  for (const change of [{ power: true }, { boxId: 'bar-1-directv' }]) {
+    expect((await admin.apply([{ screenId: 'bar-1', ...change }])).body.message).toBe("Bar 1 didn't change: it isn't connected yet.");
+  }
+  // There are no pretend devices to play with either.
   expect((await admin.call('POST', '/api/simulate/bar-1-tv', { action: 'offline' })).status).toBe(404);
+
+  await admin.call('POST', '/api/tvs/bar-1-tv/link', link);
+  const { body } = await admin.apply([{ screenId: 'bar-1', power: false }, { screenId: 'bar-2', power: false }]);
+  expect(body).toMatchObject({ applied: 1, skipped: [{ screen: 'Bar 2', reason: "it isn't connected yet" }] });
+  await t.engine.idle();
+
   expect((await admin.call('DELETE', '/api/tvs/bar-1-tv/link')).status).toBe(200);
   expect(closed).toHaveBeenCalledTimes(1);
-  expect((await admin.screen('bar-1')).tvs[0]!.simulated).toBe(true);
-  await admin.apply([{ screenId: 'bar-1', power: false }]);
+  await t.engine.poll();
+  expect((await admin.screen('bar-1')).tvs[0]).toMatchObject({ connected: false, power: false, online: true });
+});
+
+test('presets leave out TVs nobody connected, and say so when used', async () => {
+  const admin = await t.as('admin');
+  const save = (screenIds: string[]) => admin.call('POST', '/api/presets', { name: 'Game day', screenIds });
+  expect((await save(['bar-2'])).status).toBe(400);
+  await admin.call('POST', '/api/tvs/bar-1-tv/link', link);
+  const { id } = (await save(['bar-1', 'bar-2'])).body;
+  expect(t.engine.presets().find((p) => p.id === id)!.items.map((i) => i.screenId)).toEqual(['bar-1']);
+  const { body } = await admin.call('POST', '/api/presets/preset-4/apply', { confirmAudio: true });
+  expect(body.applied).toBe(1);
+  expect(body.skipped).toContainEqual({ screen: 'Bar 2', reason: "it isn't connected yet" });
   await t.engine.idle();
-  expect(tv.power).toBe(true);
+  expect(tv.power).toBe(false);
+});
+
+test('a group works with the TVs that are connected', async () => {
+  const admin = await t.as('admin');
+  await admin.call('POST', '/api/tvs/big-four-tv2/link', link);
+  expect((await admin.apply([{ screenId: 'big-four', power: false, tvIds: ['big-four-tv1'] }], true)).status).toBe(403);
+  expect((await admin.apply([{ screenId: 'big-four', power: false }], true)).body.applied).toBe(1);
+  await t.engine.idle();
+  expect(tv.power).toBe(false);
+  expect((await admin.apply([{ screenId: 'big-four', boxId: 'big-four-everpass' }], true)).body.applied).toBe(1);
+  await t.engine.idle();
+  expect(tv).toMatchObject({ power: true, input: 2 });
+  expect(await admin.screen('big-four')).toMatchObject({ error: null, inputSure: true, activeBoxId: 'big-four-everpass' });
+});
+
+test('the sample bar can be removed without touching anything someone added, changed or connected', async () => {
+  const admin = await t.as('admin');
+  await admin.call('POST', '/api/tvs/bar-1-tv/link', link);
+  t.db.prepare("UPDATE screens SET name = 'Above the door' WHERE id = 'game-1'").run();
+  t.db.prepare("UPDATE fixtures SET x = 15 WHERE id = 'fixture-1'").run();
+  t.db.prepare("UPDATE presets SET name = 'Close up' WHERE id = 'preset-4'").run();
+  // What a TV was last doing isn't a change.
+  t.db.prepare("UPDATE tvs SET power = 0, input = 2 WHERE screen_id = 'bar-2'").run();
+  const added = (await admin.call('POST', '/api/screens', {
+    name: 'New one', areaId: 'patio', kind: 'single', houseAudio: false, tvs: [{ name: 'TV', brand: 'LG', control: 'network' }], boxes: [],
+  })).body.id;
+  t.db.prepare("INSERT INTO schedules VALUES ('sc', 'Open', 'preset-1', '[1]', '10:00', 1, 0)").run();
+
+  expect((await (await t.as('manager')).call('DELETE', '/api/layout/sample')).status).toBe(403);
+  const left = (await admin.call('GET', '/api/layout/sample')).body;
+  expect(left.tvs).toHaveLength(15);
+  expect(left.tvs).toContain('Bar 2');
+  expect(left.presets).toEqual(['Football Sunday', 'Family dinner']);
+  expect((await admin.call('DELETE', '/api/layout/sample')).status).toBe(200);
+
+  const state = await admin.state();
+  expect(state.screens.map((s) => s.id).sort()).toEqual(['bar-1', 'game-1', added].sort());
+  expect(state.screens.find((s) => s.id === 'bar-1')!.tvs[0]!.connected).toBe(true);
+  expect(state.fixtures.map((f) => f.id)).toEqual(['fixture-1']);
+  expect(state.presets.map((p) => p.id).sort()).toEqual(['preset-1', 'preset-4']);
+  // The dining room stays only because someone's access is limited to it.
+  expect(state.areas.map((a) => a.id).sort()).toEqual(['dining', 'game-room', 'main-bar', 'patio']);
+  expect((await admin.call('GET', '/api/layout/sample')).body).toEqual({ tvs: [], presets: [] });
 });
 
 test('connections survive a restart and floor plan edits, and end with the TV', async () => {
@@ -177,8 +243,8 @@ test('connections survive a restart and floor plan edits, and end with the TV', 
   await admin.call('POST', '/api/tvs/bar-1-tv/link', link);
   t.engine.reload();
   expect(closed).not.toHaveBeenCalled();
-  const again = new Engine(t.db, new Simulator(0), { network, vault });
-  expect(again['screens'].get('bar-1')!.tvs[0]).toMatchObject({ simulated: false, sure: false });
+  const again = new Engine(t.db, null, { network, vault });
+  expect(again['screens'].get('bar-1')!.tvs[0]).toMatchObject({ connected: true, sure: false });
   await again.poll();
   expect(again['screens'].get('bar-1')!.tvs[0]).toMatchObject({ sure: true });
   await admin.call('DELETE', '/api/screens/bar-1');
@@ -193,7 +259,7 @@ test('connect a TV by infrared: commands go out, and nothing is claimed as known
   const admin = await t.as('admin');
   expect((await admin.call('POST', '/api/tvs/bar-6-tv/infrared', infrared)).status).toBe(200);
   // It's on, but Viewpoint has no idea which input it shows.
-  expect(await admin.screen('bar-6')).toMatchObject({ activeBoxId: null, inputSure: false, tvs: [{ power: true, sure: false, simulated: false, control: 'ir' }] });
+  expect(await admin.screen('bar-6')).toMatchObject({ activeBoxId: null, inputSure: false, tvs: [{ power: true, sure: false, connected: true, control: 'ir' }] });
   const { body } = await admin.apply([{ screenId: 'bar-6', power: false }]);
   await t.engine.idle();
   await admin.apply([{ screenId: 'bar-6', boxId: 'bar-6-everpass' }]);

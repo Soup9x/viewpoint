@@ -41,7 +41,7 @@ export interface Notice {
 export interface Overview {
   now: number;
   startedAt: number;
-  simulated: boolean;
+  demo: boolean;
   version: string;
   node: string;
   system: string;
@@ -58,8 +58,8 @@ export interface Overview {
     answering: number;
     silent: string[];
     lastSent: number;
-    /** Simulated TVs left out of the other counts, because some TVs are real. 0 while every TV is simulated. */
-    practice: number;
+    /** TVs on the floor plan that nobody has connected yet. Left out of the other counts. */
+    notConnected: number;
   };
   notices: Notice[];
   errorsToday: number;

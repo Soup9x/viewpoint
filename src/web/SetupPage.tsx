@@ -23,8 +23,9 @@ import {
 } from '../shared/types.ts';
 import { api } from './api.ts';
 import { PictureDialog } from './PlanPicture.tsx';
+import { SampleBarCard } from './SampleBar.tsx';
 import { TrustedAddressCard } from './TrustedAddress.tsx';
-import { FixtureShape, pictureUrl, PlanImage } from './Tvs.tsx';
+import { FixtureShape, isConnected, pictureUrl, PlanImage } from './Tvs.tsx';
 import { Check, Dialog, Field, Icon, useAction, useApp } from './ui.tsx';
 
 type Spot = Pick<ScreenView, 'id' | 'areaId' | 'x' | 'y'>;
@@ -167,6 +168,7 @@ export function SetupPage() {
       {draft
         ? <Tools {...{ draft, setDraft, picked, setPicked, mark, tool, setTool }} onPicture={() => setChoosing(true)} onAddTv={() => setEditing('new')} />
         : <>
+            <SampleBarCard />
             {!snapshot.picture && (
               <section className="card next-step">
                 <div>
@@ -447,7 +449,7 @@ function Editor({ draft, setDraft, picked, setPicked, mark, tool, setTool, onOpe
               onClick={() => { if (!draft) onOpen(s); }}
             >
               <span className="tile-title">{s.name}</span>
-              <span className="tile-foot">{s.kind === 'group' ? `${s.tvs.length} TVs` : `${s.tvs[0]!.brand}${s.tvs[0]!.control === 'ir' ? ', IR' : ''}`}</span>
+              <span className="tile-foot">{!isConnected(s) ? 'Not connected' : s.kind === 'group' ? `${s.tvs.length} TVs` : `${s.tvs[0]!.brand}${s.tvs[0]!.control === 'ir' ? ', IR' : ''}`}</span>
             </button>
           );
         })}
@@ -502,7 +504,7 @@ function ScreenForm({ screen, drawing, onClose }: { screen: ScreenView | null; d
             <div className="row" key={t.id ?? `new-${i}`}>
               {form.kind === 'group' && <input aria-label="TV name" value={t.name} maxLength={40} onChange={(e) => setTv(i, { name: e.target.value })} required />}
               <select aria-label="Brand" value={t.brand} onChange={(e) => setTv(i, { brand: e.target.value as Brand })}>{BRANDS.map((b) => <option key={b}>{b}</option>)}</select>
-              <select aria-label="TV control" value={t.control} disabled={screen?.tvs.some((x) => x.id === t.id && !x.simulated)} onChange={(e) => setTv(i, { control: e.target.value as 'network' | 'ir' })}>
+              <select aria-label="TV control" value={t.control} disabled={!snapshot.demo && screen?.tvs.some((x) => x.id === t.id && x.connected)} onChange={(e) => setTv(i, { control: e.target.value as 'network' | 'ir' })}>
                 <option value="network">{CONTROL_LABEL.network}</option><option value="ir">{CONTROL_LABEL.ir}</option>
               </select>
               {form.tvs.length > 1 && <button type="button" className="icon-button" aria-label={`Remove ${t.name}`} onClick={() => set({ tvs: form.tvs.filter((_, n) => n !== i) })}><Icon name="close" /></button>}
@@ -526,8 +528,7 @@ function ScreenForm({ screen, drawing, onClose }: { screen: ScreenView | null; d
           ))}
           {form.boxes.length < 8 && <button type="button" onClick={() => set({ boxes: [...form.boxes, { kind: 'directv', input: freeInput, control: 'network' }] })}>{snapshot.channels ? 'Add a source' : 'Add an input'}</button>}
         </fieldset>
-        {screen && <Connect screen={screen} onLinked={(tvId, control) => setForm((f) => ({ ...f, tvs: f.tvs.map((t) => (t.id === tvId ? { ...t, control } : t)) }))} />}
-        {screen?.tvs.some((t) => t.simulated) && <Practice screen={screen} />}
+        {screen && !snapshot.demo && <Connect screen={screen} onLinked={(tvId, control) => setForm((f) => ({ ...f, tvs: f.tvs.map((t) => (t.id === tvId ? { ...t, control } : t)) }))} />}
         {note}
         <footer>
           {screen && <button type="button" className="danger" disabled={busy} onClick={() => { if (confirm(`Remove ${screen.name} from Viewpoint?`)) void run(() => api('DELETE', `/api/screens/${screen.id}`).then(() => done(`Removed ${screen.name}.`))); }}>Remove</button>}
@@ -557,7 +558,7 @@ const PREPARE: Record<LinkProtocol | 'ir', { steps: string; code: string | null 
   },
 };
 
-/** Swaps a pretend TV for the real one on the network. */
+/** Ties each TV on the floor plan to the real one. */
 function Connect({ screen, onLinked }: { screen: ScreenView; onLinked: (tvId: string, control: 'network' | 'ir') => void }) {
   const [links, setLinks] = useState<TvLinkRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -604,7 +605,7 @@ function ConnectOne({ tvId, name, link, onChange }: { tvId: string; name: string
   return (
     <div>
       <div className="row">
-        <span>{name}: {link ? `connected to ${link.model} at ${link.host}${link.output ? `, output ${link.output}` : ''}` : 'practice only, no real TV'}</span>
+        <span>{name}: {link ? `connected to ${link.model} at ${link.host}${link.output ? `, output ${link.output}` : ''}` : 'not connected yet'}</span>
         {!open && <button type="button" onClick={() => setOpen(true)}>{link ? 'Connect again' : 'Connect a real TV'}</button>}
         {link && !open && <button type="button" disabled={busy} onClick={() => void run(() => api('DELETE', `/api/tvs/${tvId}/link`).then(() => onChange(null)))}>Disconnect</button>}
       </div>
@@ -668,31 +669,6 @@ function Nearby({ host, disabled, onPick }: { host: string; disabled: boolean; o
       {!busy && <div className="row"><button type="button" disabled={disabled} onClick={() => void search()}>Look again</button></div>}
       {note}
     </div>
-  );
-}
-
-/** Lets you see how Viewpoint reacts to everyday trouble, using the simulated devices. */
-function Practice({ screen }: { screen: ScreenView }) {
-  const { busy, note, run } = useAction();
-  const [unplugged, setUnplugged] = useState<ReadonlySet<string>>(new Set(screen.tvs.filter((t) => !t.online).map((t) => t.id)));
-  return (
-    <details>
-      <summary>Practice: pretend something goes wrong</summary>
-      {screen.tvs.filter((t) => t.simulated).map((t) => (
-        <div className="row" key={t.id}>
-          <span>{screen.kind === 'group' ? t.name : screen.name}</span>
-          <button type="button" disabled={busy} onClick={() => void run(async () => {
-            const off = unplugged.has(t.id);
-            await api('POST', `/api/simulate/${t.id}`, { action: off ? 'online' : 'offline' });
-            const next = new Set(unplugged);
-            if (off) next.delete(t.id); else next.add(t.id);
-            setUnplugged(next);
-          })}>{unplugged.has(t.id) ? 'Plug it back in' : 'Unplug its network'}</button>
-          <button type="button" disabled={busy} onClick={() => void run(() => api('POST', `/api/simulate/${t.id}`, { action: 'remote-power' }))}>Press power on the real remote</button>
-        </div>
-      ))}
-      {note}
-    </details>
   );
 }
 

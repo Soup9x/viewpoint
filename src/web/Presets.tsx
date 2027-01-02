@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { BOX_LABEL, type LiveState, type Preset, type PresetSound, type Snapshot } from '../shared/types.ts';
 import { api } from './api.ts';
+import { isConnected } from './Tvs.tsx';
 import { Check, Dialog, Field, useAction, useApp } from './ui.tsx';
 
 function summary(preset: Preset, snapshot: LiveState): string {
@@ -80,7 +81,7 @@ function PresetForm({ preset, onClose }: { preset: Preset | null; onClose: () =>
               <fieldset key={a.id}>
                 <legend>{a.name}</legend>
                 {snapshot.screens.filter((s) => s.areaId === a.id).map((s) => (
-                  <Check key={s.id} label={s.name} checked={ids.has(s.id)} onChange={(on) => { const next = new Set(ids); if (on) next.add(s.id); else next.delete(s.id); setIds(next); }} />
+                  <Check key={s.id} label={isConnected(s) ? s.name : `${s.name} (not connected)`} checked={isConnected(s) && ids.has(s.id)} disabled={!isConnected(s)} onChange={(on) => { const next = new Set(ids); if (on) next.add(s.id); else next.delete(s.id); setIds(next); }} />
                 ))}
               </fieldset>
             ))}

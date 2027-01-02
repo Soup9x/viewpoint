@@ -14,7 +14,8 @@ export async function start(delay = 0, channels = true, demo = true, network: Tv
   const db = openDb(':memory:');
   if (demo) await seedDemo(db, new Auth(db));
   else seedRoles(db);
-  const engine = new Engine(db, new Simulator(delay), { channels, network, vault });
+  // As in `main.ts`: pretend devices in the demo, and never beside real ones.
+  const engine = new Engine(db, demo && !network ? new Simulator(delay) : null, { channels, network, vault });
   const audio = new AudioEngine(db);
   const { app, setupCode, schedules } = await buildApp({ db, engine, audio, demo });
 
@@ -53,5 +54,5 @@ export async function start(delay = 0, channels = true, demo = true, network: Tv
   };
   const user = (username: string) =>
     db.prepare('SELECT * FROM users WHERE username = ?').get(username) as unknown as UserRecord;
-  return { db, engine, audio, schedules, app, setupCode, browser, as, user };
+  return { db, engine, sim: engine.sim!, audio, schedules, app, setupCode, browser, as, user };
 }

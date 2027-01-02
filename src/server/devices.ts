@@ -34,7 +34,11 @@ export class NoAnswer extends Error {
 /** The device answered but something else is wrong. The message follows its name, as in "Bar 1 didn't turn on". */
 export class DeviceProblem extends Error {}
 
-/** Pretend hardware with realistic delays, one-way IR and devices that drop offline. */
+/** Stands in for a device nobody has connected. It never answers, so nothing about it can look real. */
+const nothing = () => Promise.reject(new DeviceProblem("isn't connected yet"));
+export const NOT_CONNECTED: TvDriver & BoxDriver = { setPower: nothing, setInput: nothing, play: nothing, read: nothing };
+
+/** For the demo and tests only. Pretend hardware with realistic delays, one-way IR and devices that drop offline. */
 export class Simulator {
   delay: number;
   private tvs = new Map<string, { power: boolean; input: number }>();

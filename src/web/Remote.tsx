@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { BOX_LABEL, type Area, type BoxKind, type Change, type ScreenView } from '../shared/types.ts';
-import { isGuess, isOn, List, Plan, PresetStrip, usePhone, type TileProps } from './Tvs.tsx';
+import { isConnected, isGuess, isOn, List, Plan, PresetStrip, usePhone, type TileProps } from './Tvs.tsx';
 import { Icon, useApp } from './ui.tsx';
 
 const mine = (s: ScreenView) => s.can.power || s.can.change;
@@ -85,13 +85,24 @@ export function Remote() {
 
 /** How many TVs are on, and which ones need attention. Phones put a button beside it instead of the how-to. */
 function Overview({ action }: { action?: ReactNode }) {
-  const { snapshot } = useApp();
-  const tvs = snapshot.screens.flatMap((s) => s.tvs);
-  if (!tvs.length) {
+  const { me, snapshot } = useApp();
+  const every = snapshot.screens.flatMap((s) => s.tvs);
+  const tvs = every.filter((t) => t.connected);
+  const waiting = every.length - tvs.length;
+  const canSetUp = me.permissions.includes('layout.edit');
+  if (!every.length) {
     return (
       <div className="rail-head">
         <h2>No TVs yet</h2>
-        <p className="muted">Someone who can edit the floor plan can add them in Setup.</p>
+        {canSetUp ? <p><a href="#setup">Add them in Setup</a></p> : <p className="muted">Someone who can edit the floor plan can add them in Setup.</p>}
+      </div>
+    );
+  }
+  if (!tvs.length) {
+    return (
+      <div className="rail-head">
+        <h2>No TVs connected yet</h2>
+        {canSetUp ? <p>Viewpoint can’t control these TVs until you <a href="#setup">connect them in Setup</a>.</p> : <p className="muted">Someone who can edit the floor plan can connect them in Setup.</p>}
       </div>
     );
   }
@@ -103,13 +114,14 @@ function Overview({ action }: { action?: ReactNode }) {
         {action}
       </div>
       {action === undefined && <p className="muted">Tap one or more TVs, or a room name, to turn them on or off or switch their input.</p>}
+      {waiting > 0 && <p className="muted">{waiting} more {waiting === 1 ? 'isn’t' : 'aren’t'} connected yet.</p>}
       {trouble.length > 0 && <p className="note bad"><Icon name="alert" />Check: {trouble.map((s) => s.name).join(', ')}</p>}
     </div>
   );
 }
 
 function Panel({ chosen, onClear }: { chosen: ScreenView[]; onClear: () => void }) {
-  const { command } = useApp();
+  const { me, command } = useApp();
   const one = chosen.length === 1 ? chosen[0]! : null;
   const where = one ? one.name : `${chosen.length} screens`;
   const powerable = chosen.filter((s) => s.can.power);
@@ -118,7 +130,7 @@ function Panel({ chosen, onClear }: { chosen: ScreenView[]; onClear: () => void 
   const power = (on: boolean) =>
     send(powerable.map((s) => ({ screenId: s.id, power: on })), `${name(powerable)} turning ${on ? 'on' : 'off'}.`);
   const name = (screens: ScreenView[]) => (screens.length === 1 ? `${screens[0]!.name} is` : `${screens.length} screens are`);
-  const allOn = powerable.every((s) => s.tvs.every((t) => t.power));
+  const allOn = powerable.every((s) => s.tvs.every((t) => t.power || !t.connected));
   const noneOn = powerable.every((s) => !isOn(s));
 
   return (
@@ -131,7 +143,9 @@ function Panel({ chosen, onClear }: { chosen: ScreenView[]; onClear: () => void 
       {one && (one.error || one.tvs.some((t) => !t.online)) && (
         <p className="note bad"><Icon name="alert" />{one.error ?? 'This TV is not answering'}. {!one.error || one.error.startsWith('No answer') ? 'Check that it has power and a network connection, or use its own remote.' : 'Try again, or use its own remote.'}</p>
       )}
-      {!powerable.length && !switchable.length ? (
+      {!chosen.some(isConnected) ? (
+        <p>{one ? 'This TV isn’t' : 'These TVs aren’t'} connected yet, so Viewpoint can’t control {one ? 'it' : 'them'}. {me.permissions.includes('layout.edit') ? <a href="#setup">Connect {one ? 'it' : 'them'} in Setup</a> : 'Someone who can edit the floor plan can connect it in Setup.'}</p>
+      ) : !powerable.length && !switchable.length ? (
         <p className="muted">You can look, but your role can't change {one ? 'this TV' : 'these TVs'}.</p>
       ) : (
         <>
@@ -142,9 +156,9 @@ function Panel({ chosen, onClear }: { chosen: ScreenView[]; onClear: () => void 
           {one?.kind === 'group' && (
             <div className="on-off" role="group" aria-label="Each TV">
               {one.tvs.map((t) => (
-                <button key={t.id} type="button" className={t.power ? 'power is-on' : 'power'} aria-pressed={t.power} disabled={!one.can.power}
+                <button key={t.id} type="button" className={t.power ? 'power is-on' : 'power'} aria-pressed={t.power} disabled={!one.can.power || !t.connected}
                   onClick={() => send([{ screenId: one.id, power: !t.power, tvIds: [t.id] }], `${t.name} is turning ${t.power ? 'off' : 'on'}.`)}>
-                  {t.name}<small>{t.power ? 'On' : 'Off'}</small>
+                  {t.name}<small>{!t.connected ? 'Not connected' : t.power ? 'On' : 'Off'}</small>
                 </button>
               ))}
             </div>
