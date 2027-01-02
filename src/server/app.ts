@@ -203,7 +203,6 @@ export async function buildApp(options: AppOptions) {
     req.log.error(err);
     // The route's pattern, not the address, which can hold ids.
     serverLog.add('error', `${req.method} ${req.routeOptions.url ?? 'unknown page'} failed: ${err.message}`, err);
-    if (!options.logger) process.stderr.write(`${err.stack ?? err.message}\n`);
     return reply.status(500).send({ code: 'server', message: 'Something went wrong in Viewpoint. Try again.' });
   });
 

@@ -26,3 +26,7 @@ jobs:
           npm run package
           bash viewpoint-install.sh --port 8090
           curl -fsS http://localhost:8090/api/session
+      - name: Update it by building from the code
+        run: |
+          bash deploy/install.sh
+          docker logs viewpoint | grep 'Viewpoint started'

@@ -26,14 +26,16 @@ See your whole bar from above, tap a TV, and turn it on or off or switch its inp
 
 ## Get started
 
-You need an Ubuntu server with [Docker](https://docs.docker.com/engine/install/ubuntu/), and the installer file `viewpoint-install.sh`. If nobody gave you the file, [make it yourself](#make-the-installer).
+You need a server running Ubuntu or Debian, on the same network as the TVs, with internet access and 2 GB of free space. The installer adds [Docker](https://docs.docker.com/engine/) if it's missing, and everything else Viewpoint needs runs inside it.
 
-**1. Install it.** Copy the file to the server and run it:
+**1. Install it.** Sign in to the server and run these two lines:
 
 ```
-scp viewpoint-install.sh you@your-server:
-ssh -t you@your-server bash viewpoint-install.sh
+curl -fsSLo viewpoint-install.sh https://raw.githubusercontent.com/Soup9x/viewpoint/main/deploy/install.sh
+bash viewpoint-install.sh
 ```
+
+It downloads the newest version and takes a few minutes. No internet on the server? [Make an installer with the app packed inside.](#install-without-github)
 
 When it finishes, it shows a web address, a setup code and a certificate fingerprint.
 
@@ -282,19 +284,29 @@ Open Viewpoint on a computer, choose your name, then **Server console**. Or add 
 - **Admins only.** Everyone else is refused by the server, whatever permissions their role has. It needs a password sign-in, not a PIN.
 - **Not in the phone app.** Phones have no link to it and are sent back to the TVs.
 - **Updates:** it can ask GitHub whether there's a newer version, only when you press the button. Installing one still happens on the server.
-- **Logs** are kept in the data folder, at most about 4 MB, with passwords, codes and keys taken out. Look through a downloaded log before you share it, because it can still name TVs and network addresses.
+- **Logs** say when Viewpoint started and stopped, what went wrong, why a TV or speaker didn't answer, and when an update failed. They're kept in the data folder, at most about 4 MB, with passwords, codes and keys taken out. Look through a downloaded log before you share it, because it can still name TVs and network addresses.
 
 ## Good to know about the installer
 
 - It uses port 8080, or the next free one up to 8099. Choose your own with `--port 9000`. With `--port 443` the address needs no number at the end.
 - It shares the server's own network, so it can wake sleeping TVs. If the server's firewall is on, allow the port, such as `sudo ufw allow 8080/tcp`.
-- To update, run a newer installer. Data is backed up first, and if the new version doesn't start, the old one comes back.
+- To update, run the same two lines again. Data is backed up first, and if the new version doesn't start, the old one comes back and the server console's log says why.
+- If Docker is missing, it installs `docker.io` from Ubuntu's or Debian's own packages, so it gets security updates with the rest of the server. On other kinds of Linux, install Docker yourself first.
+- It builds the app in a throwaway container, so nothing else is added to the server.
+- If your firewall inspects encrypted traffic, add its certificate to the server first: copy it to `/usr/local/share/ca-certificates/` with a name ending in `.crt`, run `sudo update-ca-certificates`, and restart Docker if it's already installed. The installer passes it on to Viewpoint.
+- `--ref some-branch` installs a branch, tag or commit other than `main`, to try something out.
 - `--uninstall` removes the app and keeps its data, which lives in the Docker volume `viewpoint-data`.
-- `docker logs viewpoint` shows what it's doing, including the setup code until setup is finished.
+- `docker logs -f viewpoint` follows the log on the server. It has the same lines as the server console, plus the setup code until setup is finished. Docker keeps at most about 30 MB, and an update starts it fresh. The server console's log carries on.
+- If your Docker sends logs to a central place, such as journald or syslog, Viewpoint's go there too.
 
-### Make the installer
+### Install without GitHub
 
-On a computer with [Node.js](https://nodejs.org) 22.18 or newer and Git, run `npm run package` in this folder. It creates `viewpoint-install.sh` with the app packed inside, so the server needs no GitHub sign-in.
+On a computer with [Node.js](https://nodejs.org) 22.18 or newer and Git, run `npm run package` in this folder. It creates `viewpoint-install.sh` with the app packed inside, so the server never contacts GitHub or npm. It still needs Docker, and Docker Hub the first time. Copy it over and run it:
+
+```
+scp viewpoint-install.sh you@your-server:
+ssh -t you@your-server bash viewpoint-install.sh
+```
 
 ## Just want to look around?
 

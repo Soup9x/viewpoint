@@ -212,6 +212,7 @@ export class AudioEngine {
       } catch (err) {
         this.failed(zone, err);
         writeLog(this.db, null, `${zone.row.name}: ${zone.error}`, false);
+        console.warn(`${zone.row.name}: ${zone.error}`, err instanceof AudioError ? undefined : err);
       } finally {
         zone.pending--;
         zone.nextRead = Date.now() + RECHECK;

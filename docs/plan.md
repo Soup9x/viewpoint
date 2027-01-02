@@ -67,7 +67,8 @@ Known gaps:
 - No scheduled backup. The installer makes a copy only before an update.
 - The shared group's input is simulated as if its TVs switch it. In reality a switch or matrix in front of them probably does.
 - The channel listings in the `--channels` preview are made up.
-- The installer was tested on a real Docker daemon, not yet on an Ubuntu Server machine.
+- The installer was tested on a real Docker daemon and in a clean Ubuntu 24.04 container without Docker, not yet on an Ubuntu Server machine.
+- Nothing tells an admin about an error unless they open the server console.
 - The server console's charts start over when Viewpoint restarts. Its log doesn't.
 - The server console turns phones away by what the browser says it is, so "desktop site" on a phone gets past that. The admin check still applies.
 - Adding Viewpoint to the Home Screen hasn't been tried on real phones with its own certificate. Android needs [trusted HTTPS](https://web.dev/articles/install-criteria) to install it as a full-screen app, so it may only make a shortcut. iPhones can [add any site as a web app](https://www.macrumors.com/how-to/save-safari-bookmark-web-app-iphone-home-screen/).
@@ -106,7 +107,7 @@ Viewpoint is never opened to the internet directly. A Cloudflare tunnel is an op
 - Undo, presets, queueing and polling when two people act at once: `src/server/engine.ts`, `src/server/presets.ts`
 - Time zones, clock changes and nights that end after midnight: `src/server/schedules.ts`
 - Trusted certificates and the Cloudflare token: `src/server/trusted.ts`, `src/server/acme.ts`, `src/server/cloudflare.ts`
-- Update and rollback: `deploy/install.sh`
+- Installing Docker, building, updating and rolling back: `deploy/install.sh`, `deploy/build-app.sh`
 
 ## What each vendor allows
 
