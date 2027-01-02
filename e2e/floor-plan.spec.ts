@@ -131,3 +131,84 @@ test('add a TV without leaving the drawing', async ({ page }, info) => {
   await page.goto('/#tvs');
   await expect(tile(page, 'Bar 1')).toBeVisible();
 });
+
+test('remove a TV, a drawing and a room that still has TVs, and undo it', async ({ page }, info) => {
+  await signIn(page, 'admin');
+  await page.goto('/#setup');
+  await page.getByRole('button', { name: 'Edit layout' }).click();
+  const tools = page.locator('.tools');
+  const remove = tools.getByRole('button', { name: 'Remove', exact: true });
+  const undo = page.getByRole('button', { name: 'Undo last edit' });
+  const tv = page.locator('.setup-tile', { hasText: 'Patio 2' });
+  const rooms = page.locator('.area-grip');
+  const shapes = page.locator('.fixture');
+  const drawings = await shapes.count();
+
+  await tv.click();
+  await remove.click();
+  await expect(tv).toHaveCount(0);
+  await undo.click();
+  await expect(tv).toBeVisible();
+
+  // A tap on the empty floor is enough to select a room, and Remove stays in view down there.
+  const floor = page.locator('.area', { hasText: 'Patio' });
+  const size = (await floor.boundingBox())!;
+  await floor.click({ position: { x: size.width - 6, y: size.height / 2 } });
+  await expect(tools.getByLabel('Room name')).toHaveValue('Patio');
+  await expect(remove).toBeInViewport({ ratio: 1 });
+  await remove.click();
+  await expect(rooms).toHaveCount(3);
+  await expect(page.locator('.toast')).toContainText('Removed Patio. Its TVs are now in');
+  await tv.click();
+  await expect(tools).toContainText('Patio 2 is in');
+  await undo.click();
+  await expect(rooms).toHaveCount(4);
+
+  if (info.project.name !== 'phone') {
+    await shapes.first().click();
+    await page.keyboard.press('Delete');
+    await expect(shapes).toHaveCount(drawings - 1);
+    await undo.click();
+    await expect(shapes).toHaveCount(drawings);
+    // In a text box, the same key only edits the text.
+    await shapes.first().click();
+    await tools.getByLabel('Label').press('Backspace');
+    await expect(shapes).toHaveCount(drawings);
+  }
+
+  // The last room stays, and says why.
+  for (let left = 4; left > 1; left--) {
+    await rooms.first().click();
+    await remove.click();
+    await expect(rooms).toHaveCount(left - 1);
+  }
+  await rooms.first().click();
+  await expect(remove).toBeDisabled();
+  await expect(tools).toContainText('The plan needs at least one room');
+  await page.getByRole('button', { name: 'Cancel' }).click();
+  await expect(tv).toBeVisible();
+});
+
+test('a TV removed from the drawing is only gone after saving and saying yes', async ({ page }, info) => {
+  test.skip(info.project.name !== 'computer', 'tested once');
+  await signIn(page, 'admin');
+  await page.goto('/#setup');
+  await page.getByRole('button', { name: 'Edit layout' }).click();
+  await page.getByRole('button', { name: '+ TV' }).click();
+  await page.getByRole('dialog').getByLabel('Name', { exact: true }).fill('Coat check');
+  await page.getByRole('dialog').getByRole('button', { name: 'Save' }).click();
+  const added = page.locator('.setup-tile', { hasText: 'Coat check' });
+  await added.click();
+  await page.keyboard.press('Delete');
+  await expect(added).toHaveCount(0);
+  const save = page.getByRole('button', { name: 'Save layout' });
+  page.once('dialog', (d) => void d.dismiss());
+  await save.click();
+  await expect(save).toBeVisible();
+  page.once('dialog', (d) => { expect(d.message()).toContain('remove Coat check'); void d.accept(); });
+  await save.click();
+  await expect(page.getByRole('button', { name: 'Edit layout' })).toBeVisible();
+  await page.reload();
+  await expect(page.locator('.setup-tile', { hasText: 'Patio 2' })).toBeVisible();
+  await expect(added).toHaveCount(0);
+});

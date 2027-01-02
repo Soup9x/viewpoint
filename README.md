@@ -54,7 +54,7 @@ Your browser warns you the first time you open the address. That's expected, bec
 - **Use a picture:** choose a photo of a paper plan, a fire exit map or a screenshot, and drag the corners to crop it. For a PDF, take a screenshot of it first. The picture is stored only on your own server.
 - **Draw it:** choose **+ Room** and drag from corner to corner, then name it. Walls, doors, tables and the bar counter work the same way. **Undo last edit** takes back a mistake.
 
-Draw a room over each part of the picture where you want to control the TVs together or limit who can change them. Then choose **+ TV** and drag each TV to where it hangs. Nothing you draw changes for staff until you choose **Save layout**. New TVs are the exception: they're added right away. Turn off **Staff see the picture too** to use the picture only as a guide to draw over.
+Draw a room over each part of the picture where you want to control the TVs together or limit who can change them. Then choose **+ TV** and drag each TV to where it hangs. Nothing you draw changes for staff until you choose **Save layout**. New TVs are the exception: they're added right away. To take something off, select it and choose **Remove** or press Delete. **Undo last edit** brings it back until you save. Turn off **Staff see the picture too** to use the picture only as a guide to draw over.
 
 <img src="docs/images/floor-plan-picture.png" width="560" alt="Cropping a made-up floor plan picture by dragging its corners">
 
