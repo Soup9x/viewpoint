@@ -120,7 +120,7 @@ function OverviewPage({ data, stale, error, hours, setHours }: { data: Overview 
     <>
       <div className="page-head"><h1>Overview</h1><p className="muted">Updated {exactly(data.now)}</p></div>
       <Trouble error={error} old />
-      {data.simulated && <p className="muted">Practice mode: the TVs are simulated. The server numbers are real.</p>}
+      {data.demo && <p className="muted">This is the demo, so the TVs are made up. The server numbers are real.</p>}
       {data.notices.length
         ? (
           <ul className="notices" aria-label="Needs attention">
@@ -136,7 +136,7 @@ function OverviewPage({ data, stale, error, hours, setHours }: { data: Overview 
           <dt>TVs answering</dt>
           <dd>{watched ? `${tvs.answering} of ${watched}` : 'None to check'}</dd>
           <dd className="muted">{tvs.lastSent ? `${tvs.lastSent} more use infrared and can’t report back` : watched ? 'All of them can report back' : ''}</dd>
-          {tvs.practice > 0 && <dd className="muted">{tvs.practice} practice {tvs.practice === 1 ? 'TV isn’t' : 'TVs aren’t'} counted</dd>}
+          {tvs.notConnected > 0 && <dd className="muted">{tvs.notConnected} not connected yet</dd>}
         </div>
         <div className="panel"><dt>Screens using Viewpoint</dt><dd>{data.openScreens}</dd><dd className="muted">Phones, tablets and computers open now</dd></div>
         <div className="panel">

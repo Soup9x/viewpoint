@@ -90,7 +90,7 @@ test('first setup makes one admin, who adds a role and a person, then requires t
     await theirs.getByRole('button', { name: 'Turn on' }).click();
     await theirs.getByLabel('I saved my recovery codes').check();
     await theirs.getByRole('button', { name: 'Done' }).click();
-    await expect(theirs.locator('.tile').first()).toBeVisible();
+    await expect(theirs.getByRole('heading', { name: 'No TVs yet' })).toBeVisible();
 
     // The admin comes back, first with a wrong code, then with a recovery code.
     await page.context().clearCookies();
@@ -105,6 +105,20 @@ test('first setup makes one admin, who adds a role and a person, then requires t
     await page.getByLabel('Recovery code').fill(recovery);
     await page.getByRole('button', { name: 'Sign in' }).click();
     await expect(page.locator('.topbar')).toBeVisible();
+
+    // No made-up bar and no pretend TVs: a new one does nothing until it's connected.
+    await page.goto(`https://localhost:${PORT}/#setup`);
+    await expect(page.getByRole('heading', { name: 'Add your floor plan' })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Sample bar' })).toHaveCount(0);
+    await page.getByRole('button', { name: 'Add a TV' }).click();
+    await page.getByLabel('Name', { exact: true }).fill('Patio');
+    await page.getByRole('dialog').getByRole('button', { name: 'Save' }).click();
+    await page.goto(`https://localhost:${PORT}/#tvs`);
+    await expect(page.locator('.banner')).toHaveCount(0);
+    await page.locator('.tile', { hasText: 'Patio' }).click();
+    await expect(page.locator('.tile', { hasText: 'Patio' })).toContainText('Not connected');
+    await expect(page.locator('.dock')).toContainText('This TV isn’t connected yet');
+    await expect(page.getByRole('button', { name: 'Turn on' })).toHaveCount(0);
   } finally {
     server.kill();
   }

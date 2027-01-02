@@ -124,7 +124,7 @@ export function audioRoutes(app: FastifyInstance, { db, audio, ready, parse }: O
   app.post('/api/audio/sonos/start', async (req) => {
     ready(req, 'layout.edit');
     const body = parse(sonosSchema, req.body);
-    if (audio.simulated) throw new UserError(409, 'practice', "Practice mode can't connect to Sonos.");
+    if (audio.simulated) throw new UserError(409, 'demo', "The demo can't connect to Sonos.");
     return { url: audio.sonos.start(body) };
   });
 

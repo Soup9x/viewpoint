@@ -13,7 +13,7 @@ import { lan } from './drivers/index.ts';
 import { Engine } from './engine.ts';
 import { Listings } from './games/listings.ts';
 import { Monitor } from './monitor.ts';
-import { DEMO_PASSWORD, DEMO_PIN, seedDemo, seedSite } from './seed.ts';
+import { DEMO_PASSWORD, DEMO_PIN, firstRoom, seedDemo } from './seed.ts';
 import { ServerLog } from './server-log.ts';
 import { buildingAddress, loadCertificates, secureFront } from './tls.ts';
 import { Trusted } from './trusted.ts';
@@ -25,7 +25,7 @@ const { values: args } = parseArgs({
     demo: { type: 'boolean', default: false },
     /** Let phones and tablets on the same network connect. */
     lan: { type: 'boolean', default: false },
-    /** Preview channel and event picking, which comes after launch. */
+    /** Preview channel and event picking in the demo. It comes after launch. */
     channels: { type: 'boolean', default: false },
     port: { type: 'string', default: process.env.PORT ?? '8080' },
   },
@@ -42,7 +42,7 @@ if (args.demo) {
   await seedDemo(db, new Auth(db));
 } else {
   seedRoles(db);
-  if (!db.prepare('SELECT 1 FROM areas LIMIT 1').get()) seedSite(db);
+  if (!db.prepare('SELECT 1 FROM areas LIMIT 1').get()) firstRoom(db);
 }
 
 // Real installs always encrypt. The demo has nothing to protect, and a browser would only warn about it.
@@ -64,7 +64,7 @@ const trusted = tls && new Trusted({
 });
 
 const vault = args.demo ? undefined : openVault(keys);
-const engine = new Engine(db, new Simulator(), { channels: args.channels, network: args.demo ? null : lan, ...(vault && { vault }) });
+const engine = new Engine(db, args.demo ? new Simulator() : null, { channels: args.channels, network: args.demo ? null : lan, ...(vault && { vault }) });
 // Demo speakers are pretend. Otherwise, only speakers an admin adds are ever contacted.
 const audio = new AudioEngine(db, { simulated: args.demo, sonos: new Sonos(db, vault) });
 // Asks the listings service for games only after an admin adds a key. The demo's games are made up.
@@ -135,7 +135,7 @@ if (front) {
 const scheme = tls ? 'https' : 'http';
 
 const { n: real } = db.prepare('SELECT (SELECT COUNT(*) FROM tv_links) + (SELECT COUNT(*) FROM ir_links) AS n').get() as { n: number };
-const running = `Viewpoint is running. ${real ? `Real TVs connected: ${real}.` : 'Every TV is simulated until you connect one in Setup.'}`;
+const running = `Viewpoint is running. ${real ? `Real TVs connected: ${real}.` : args.demo ? 'This is the demo, so every TV is made up.' : 'Connect your TVs in Setup.'}`;
 if (process.env.VIEWPOINT_CONTAINER === '1') {
   // Addresses in here belong to the container, so the installer prints the real one.
   console.log(`\n${running}`);

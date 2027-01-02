@@ -33,6 +33,8 @@ export const usePhone = () =>
   );
 
 export const isOn = (s: ScreenView) => s.tvs.some((t) => t.power);
+/** Whether there's a real TV behind this yet. A group counts once one of its TVs is connected. */
+export const isConnected = (s: ScreenView) => s.tvs.some((t) => t.connected);
 const activeBox = (s: ScreenView) => s.boxes.find((b) => b.id === s.activeBoxId) ?? null;
 export const isGuess = (s: ScreenView) => !s.inputSure || activeBox(s)?.sure === false;
 
@@ -92,6 +94,7 @@ function describe(s: ScreenView) {
 function describeInput(s: ScreenView) {
   const box = activeBox(s);
   const alert = trouble(s);
+  if (!isConnected(s)) return { title: 'Not connected', detail: '', alert };
   if (!isOn(s)) return { title: 'Off', detail: '', alert };
   if (!box) return { title: 'Another input', detail: '', alert };
   return { title: BOX_LABEL[box.kind], detail: `HDMI ${box.input}`, alert };
@@ -191,7 +194,7 @@ function Tile({ screen: s, style, ...p }: TileProps & { screen: ScreenView; styl
   const on = isOn(s);
   const reason = p.reason(s);
   const active = p.isActive(s);
-  const classes = ['tile', on ? 'on' : 'off', s.kind, active && 'active', reason && 'blocked', alert && 'alert', s.busy && 'busy'];
+  const classes = ['tile', !isConnected(s) && 'unconnected', on ? 'on' : 'off', s.kind, active && 'active', reason && 'blocked', alert && 'alert', s.busy && 'busy'];
   const onCount = s.tvs.filter((t) => t.power).length;
   return (
     <button
@@ -221,11 +224,10 @@ function Tile({ screen: s, style, ...p }: TileProps & { screen: ScreenView; styl
           : alert ? <><Icon name="alert" size={14} />{alert}</>
           : <>
               <span className="tile-detail">{detail}</span>
-              {!snapshot.simulated && s.tvs.some((t) => t.simulated) && <span className="practice">Practice</span>}
-              {s.kind === 'group' && <span>{onCount} of {s.tvs.length} on</span>}
+              {s.kind === 'group' && isConnected(s) && <span>{onCount} of {s.tvs.filter((t) => t.connected).length} on</span>}
             </>}
       </span>
-      {!reason && !s.busy && !alert && (on ? isGuess(s) : s.tvs.some((t) => !t.sure)) && <span className="guess">Last sent</span>}
+      {!reason && !s.busy && !alert && (on ? isGuess(s) : s.tvs.some((t) => t.connected && !t.sure)) && <span className="guess">Last sent</span>}
     </button>
   );
 }

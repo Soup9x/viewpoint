@@ -95,11 +95,10 @@ export class Monitor {
     const every = snapshot.screens.flatMap((s) =>
       s.tvs.map((t) => ({ ...t, label: s.kind === 'group' ? `${s.name}, ${t.name}` : s.name })),
     );
-    // Once any TV is real, a practice one must not count as answering.
-    const all = snapshot.simulated ? every : every.filter((t) => !t.simulated);
+    const all = every.filter((t) => t.connected);
     // Infrared is one-way, so "answering" would be a guess.
     const twoWay = all.filter((t) => t.control !== 'ir');
-    return { twoWay, silent: twoWay.filter((t) => !t.online), lastSent: all.length - twoWay.length, practice: every.length - all.length };
+    return { twoWay, silent: twoWay.filter((t) => !t.online), lastSent: all.length - twoWay.length, notConnected: every.length - all.length };
   }
 
   private watchTvs() {
@@ -163,7 +162,7 @@ export class Monitor {
     return {
       now,
       startedAt: this.startedAt,
-      simulated: this.options.engine.snapshot(WATCHER).simulated,
+      demo: this.options.engine.sim !== null,
       version: this.build.version,
       node: process.version,
       system: `${osType()} ${release()}`,
@@ -174,7 +173,7 @@ export class Monitor {
       disk,
       databaseSize: this.databaseSize(),
       openScreens,
-      tvs: { answering: tvs.twoWay.length - tvs.silent.length, silent: tvs.silent.map((t) => t.label), lastSent: tvs.lastSent, practice: tvs.practice },
+      tvs: { answering: tvs.twoWay.length - tvs.silent.length, silent: tvs.silent.map((t) => t.label), lastSent: tvs.lastSent, notConnected: tvs.notConnected },
       notices,
       errorsToday,
     };

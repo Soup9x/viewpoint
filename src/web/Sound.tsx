@@ -18,7 +18,7 @@ export function Sound() {
       </div>
       {note}
       {snapshot.audio.length > 0
-        ? <p className="muted">To choose music, use the speaker’s own app.{snapshot.audioSimulated && ' These speakers are simulated.'}</p>
+        ? <p className="muted">To choose music, use the speaker’s own app.{snapshot.audioSimulated && ' These speakers are made up.'}</p>
         : <p className="muted">No speakers yet. {canSetUp ? 'Add Bluesound, Denon or Marantz HEOS, or Sonos speakers.' : 'An admin can add them.'}</p>}
       <ul className="cards">
         {snapshot.audio.map((z) => <Zone key={z.id} zone={z} onEdit={canSetUp ? () => void edit(z.id) : undefined} />)}

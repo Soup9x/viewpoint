@@ -4,7 +4,7 @@
 
 | Phase | What it adds | Needs first |
 | --- | --- | --- |
-| 1. App with simulated TVs | Power, inputs, layout drawing, accounts, roles, presets, activity log, encrypted sign-ins, two-step sign-in | Built, in trial |
+| 1. The app, tried on pretend TVs | Power, inputs, layout drawing, accounts, roles, presets, activity log, encrypted sign-ins, two-step sign-in | Built, in trial |
 | 2. Pilot | Real power and input control on one TV of each brand | LG, Sony and Samsung business drivers and infrared are built. Needs TV models, a server and a device network to try them on |
 | 3. Launch | Power and inputs for every standalone TV, and power for the shared group | Any infrared hardware the pilot calls for |
 | 4. Channels and events | DIRECTV channels and EverPass events | DIRECTV's written permission, EverPass API access |
@@ -45,7 +45,7 @@ Known gaps:
 - Listings give no end time, so a game stays listed for four hours after it starts.
 - Channel numbers come from DIRECTV's published lineups. Local and regional ones are entered by hand.
 - Blackouts and what the bar's package includes aren't known.
-- `--channels` still previews its own made-up listings, not these.
+- `--channels` only works in the demo, because there's no code for real boxes. It still previews its own made-up listings, not these.
 
 ## Known gaps
 
@@ -65,7 +65,7 @@ Known gaps:
 - A floor plan picture has to be an image. PDFs need a screenshot first. A photo taken at an angle can be cropped and turned, but not straightened.
 - Removing a room also removes it from people limited to that room, so they need a new room under People.
 - No scheduled backup. The installer makes a copy only before an update.
-- The shared group's input is simulated as if its TVs switch it. In reality a switch or matrix in front of them probably does.
+- The shared group's input is handled as if its TVs switch it. In reality a switch or matrix in front of them probably does.
 - The channel listings in the `--channels` preview are made up.
 - The installer was tested on a real Docker daemon, not yet on an Ubuntu Server machine.
 - The server console's charts start over when Viewpoint restarts. Its log doesn't.
@@ -84,7 +84,7 @@ Known gaps:
 - Nobody on the floor is warned before a closing schedule runs.
 - **Undo** doesn't cover what a schedule did.
 - Schedules rely on the server's clock being right. Viewpoint doesn't check it.
-- Tested with a pretend clock and simulated devices, never overnight on a real server.
+- Tested with a pretend clock and pretend devices, never overnight on a real server.
 
 ## Phone app
 

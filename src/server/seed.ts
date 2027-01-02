@@ -1,15 +1,21 @@
 import type { BoxKind, Brand, Control, FixtureKind, PresetItem } from '../shared/types.ts';
-import { ROLE_TEMPLATES } from '../shared/types.ts';
+import { PLAN, ROLE_TEMPLATES } from '../shared/types.ts';
 import { seedRoles, type Auth } from './auth.ts';
-import { setSetting, tx, type Db } from './db.ts';
+import { newId, openDb, setSetting, tx, type Db } from './db.ts';
+
+/** An empty floor plan still needs one room to put TVs in. */
+export function firstRoom(db: Db) {
+  db.prepare('INSERT INTO areas VALUES (?, ?, 0, 0, ?, ?)').run(newId('a'), 'Main bar', PLAN.w, PLAN.h);
+}
 
 type Tv = [name: string, brand: Brand, control: 'network' | 'ir'];
 
 /**
  * A made-up bar with 20 TVs: 16 on their own and 4 sharing one feed.
- * Names, positions, brands and sources are placeholders.
+ * Names, positions, brands and sources are placeholders. Only the demo uses it, but real
+ * installs began with it until January 2027, so `sampleLeft` still has to recognize it there.
  */
-export function seedSite(db: Db) {
+function seedSite(db: Db) {
   const areas: [string, string, number, number, number, number][] = [
     ['main-bar', 'Main bar', 0, 0, 62, 38],
     ['game-room', 'Game room', 64, 0, 36, 38],
@@ -82,6 +88,52 @@ export function seedSite(db: Db) {
     ];
     const addPreset = db.prepare('INSERT INTO presets (id, name, items, sort) VALUES (?, ?, ?, ?)');
     presets.forEach(([name, items], i) => addPreset.run(`preset-${i + 1}`, name, JSON.stringify(items), i));
+  });
+}
+
+/** What's left of the made-up bar in a real install: only parts that are exactly as they came. */
+export function sampleLeft(db: Db) {
+  const original = openDb(':memory:');
+  seedSite(original);
+  const untouched = <T extends { id: string }>(sql: string) => {
+    const rows = (from: Db) => from.prepare(sql).all() as unknown as T[];
+    const known = new Set(rows(original).map((r) => JSON.stringify(r)));
+    return rows(db).filter((r) => known.has(JSON.stringify(r)));
+  };
+  // A connected TV is never part of it. What a TV was last doing doesn't count as a change.
+  const parts = (table: string, columns: string) =>
+    `(SELECT group_concat(${columns}, '/') FROM (SELECT * FROM ${table} WHERE screen_id = s.id ORDER BY id))`;
+  const screens = untouched<{ id: string; name: string }>(
+    `SELECT s.*, ${parts('tvs', "id || '|' || name || '|' || brand || '|' || control")} AS tvs,
+       ${parts('boxes', "id || '|' || kind || '|' || input || '|' || control")} AS boxes,
+       (SELECT COUNT(*) FROM tvs t WHERE t.screen_id = s.id AND (t.id IN (SELECT tv_id FROM tv_links) OR t.id IN (SELECT tv_id FROM ir_links))) AS links
+     FROM screens s ORDER BY s.y, s.x`,
+  );
+  const fixtures = untouched<{ id: string }>('SELECT id, kind, label, x, y, w, h FROM fixtures');
+  const presets = untouched<{ id: string; name: string }>('SELECT id, name, items, sound FROM presets ORDER BY sort');
+  const areas = untouched<{ id: string; name: string }>('SELECT * FROM areas');
+  original.close();
+  // A schedule runs this one, so someone chose it.
+  const scheduled = new Set((db.prepare('SELECT preset_id FROM schedules').all() as { preset_id: string | null }[]).map((r) => r.preset_id));
+  return { screens, fixtures, presets: presets.filter((p) => !scheduled.has(p.id)), areas };
+}
+
+/** Takes out what's left of the made-up bar, and nothing anyone added or changed. */
+export function removeSample(db: Db) {
+  tx(db, () => {
+    const { screens, fixtures, presets, areas } = sampleLeft(db);
+    for (const [table, rows] of [['screens', screens], ['fixtures', fixtures], ['presets', presets]] as const) {
+      const remove = db.prepare(`DELETE FROM ${table} WHERE id = ?`);
+      for (const { id } of rows) remove.run(id);
+    }
+    // A room goes only when nothing refers to it any more.
+    const people = db.prepare('SELECT area_ids FROM users').all() as { area_ids: string }[];
+    const inUse = new Set([
+      ...people.flatMap((p) => JSON.parse(p.area_ids) as string[]),
+      ...(db.prepare('SELECT area_id FROM screens UNION SELECT area_id FROM audio_zones').all() as { area_id: string | null }[]).map((r) => r.area_id),
+    ]);
+    for (const { id } of areas) if (!inUse.has(id)) db.prepare('DELETE FROM areas WHERE id = ?').run(id);
+    if (!db.prepare('SELECT 1 FROM areas LIMIT 1').get()) firstRoom(db);
   });
 }
 

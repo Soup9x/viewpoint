@@ -131,7 +131,7 @@ function Shell({ me, onTablet, fingerprint, addressProblem, trustedName, refresh
         </header>
         {!connected && <p className="banner bad" role="alert">Lost the connection to Viewpoint. What you see may be out of date. Reconnecting.</p>}
         {addressProblem && <p className="banner bad" role="alert"><a href="#setup">{addressProblem}</a></p>}
-        {snapshot.simulated && <p className="banner">Practice mode: the TVs here are simulated.</p>}
+        {snapshot.demo && <p className="banner">This is the demo. Nothing here controls a real TV.</p>}
         <main className={`page page-${current}`}>{content[current]}</main>
         <nav className="tabbar" aria-label="Pages">
           {pages.filter((p) => p.icon !== 'more').map((p) => link(p))}

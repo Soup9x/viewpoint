@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { Area, Game, GameChannel, GameSettings, GamesView, ScreenView } from '../shared/types.ts';
 import { api } from './api.ts';
-import { isGuess, isOn, List, Plan, usePhone, type TileProps } from './Tvs.tsx';
+import { isConnected, isGuess, isOn, List, Plan, usePhone, type TileProps } from './Tvs.tsx';
 import { clock, Dialog, Field, Icon, SourceTag, useAction, useApp } from './ui.tsx';
 
 const boxOf = (s: ScreenView) => s.boxes.find((b) => b.kind === 'directv') ?? null;
 
 function blocked(s: ScreenView): string | null {
+  if (!isConnected(s)) return 'Not connected';
   if (!s.can.change) return 'Not yours to change';
   if (!boxOf(s)) return 'No DIRECTV';
   if (!isOn(s) && !s.can.power) return 'Off';

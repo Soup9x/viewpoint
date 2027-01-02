@@ -6,7 +6,7 @@ See your whole bar from above, tap a TV, and turn it on or off or switch its inp
 ![Overhead view of a bar with three TVs selected and power and input buttons beside it](docs/images/overhead.png)
 
 > [!NOTE]
-> **This is a development trial.** Every TV is simulated until you [connect a real one](#connect-your-real-tvs). Control of real TVs is new and has only been tested against software that imitates them. Speakers you add on the **Sound** page are real too, and just as untested. Try one of each before relying on them.
+> **This is a development trial.** Control of [real TVs](#connect-your-real-tvs) is new and has only been tested against software that imitates them. Speakers are just as untested. Try one of each before relying on them.
 
 ## What it does
 
@@ -49,7 +49,7 @@ Your browser warns you the first time you open the address. That's expected, bec
 
 **4. Add your people.** Give each person a role and a temporary password. They choose their own the first time they sign in.
 
-**5. Add your floor plan.** Open **Setup** and choose **Start with an empty floor plan** to clear the made-up bar. Then pick either way, or both:
+**5. Add your floor plan.** Open **Setup** and pick either way, or both:
 
 - **Use a picture:** choose a photo of a paper plan, a fire exit map or a screenshot, and drag the corners to crop it. For a PDF, take a screenshot of it first. The picture is stored only on your own server.
 - **Draw it:** choose **+ Room** and drag from corner to corner, then name it. Walls, doors, tables and the bar counter work the same way. **Undo last edit** takes back a mistake.
@@ -165,7 +165,7 @@ What to expect:
 
 - A command counts only once the TV reports the change, so you may see "Sending" for a few seconds. Turning a TV on can take up to 25.
 - Many TVs leave the network when they're off. Viewpoint then shows **Off** with **Last sent**, because it can't check.
-- TVs you haven't connected stay simulated and are marked **Practice**.
+- TVs on your floor plan that you haven't connected say **Not connected**. Nothing can be sent to them, and presets and schedules skip them.
 - If a TV won't turn on, check its network setting above. It also has to be on the same network as the server, because the wake-up signal doesn't cross into another one.
 - Searching only finds TVs that are on and announce themselves. Some Samsung business displays may not, so enter their address. A firewall on the server can also block the answers.
 - The DIRECTV, EverPass and Roku boxes are never contacted. Viewpoint only switches the TV to their input.
@@ -229,7 +229,7 @@ Open **Sound** and choose **Add speakers**. Viewpoint looks for Bluesound and HE
 | Sonos | Sonos's cloud, so it needs the internet | A free developer key and an https redirect address, entered once |
 | UniFi Play | Not available | Ubiquiti has no official way for other apps to control it. See [why, and a workaround](docs/plan.md#sound). |
 
-- Viewpoint searches only when an admin opens **Add speakers**, and otherwise contacts only the speakers you added. The demo's speakers are pretend.
+- Viewpoint searches only when an admin opens **Add speakers**, and otherwise contacts only the speakers you added. The demo's speakers are made up.
 - The search reaches the network Viewpoint is on. Speakers on another network need their address typed in.
 - Reserve each speaker's address in your router so it doesn't change.
 - Changes made in the maker's own app show up within 15 to 30 seconds, or about a minute for Sonos.
@@ -288,6 +288,7 @@ Open Viewpoint on a computer, choose your name, then **Server console**. Or add 
 
 - It uses port 8080, or the next free one up to 8099. Choose your own with `--port 9000`. With `--port 443` the address needs no number at the end.
 - It shares the server's own network, so it can wake sleeping TVs. If the server's firewall is on, allow the port, such as `sudo ufw allow 8080/tcp`.
+- Versions from before January 2027 started with a made-up bar. To clear what's left of it, open **Setup** and choose **Remove it** under **Remove the sample bar**. Anything you added, changed or connected stays.
 - To update, run a newer installer. Data is backed up first, and if the new version doesn't start, the old one comes back.
 - `--uninstall` removes the app and keeps its data, which lives in the Docker volume `viewpoint-data`.
 - `docker logs viewpoint` shows what it's doing, including the setup code until setup is finished.
@@ -298,21 +299,20 @@ On a computer with [Node.js](https://nodejs.org) 22.18 or newer and Git, run `np
 
 ## Just want to look around?
 
-The demo skips setup and forgets everything when you stop it. You need [Node.js](https://nodejs.org) 22.18 or newer. In this folder:
+The demo is a separate copy with a made-up bar. It skips setup, never contacts a real TV, and forgets everything when you stop it. You need [Node.js](https://nodejs.org) 22.18 or newer. In this folder:
 
 ```
 npm install
 npm run demo
 ```
 
-Open http://localhost:8080. The demo comes with practice accounts so you can see how each role feels: `admin`, `manager`, `shift` and `staff`, all with the password `viewpoint-demo` and tablet PIN `2468`. They exist only in the demo.
+Open http://localhost:8080. The demo comes with ready-made accounts so you can see how each role feels: `admin`, `manager`, `shift` and `staff`, all with the password `viewpoint-demo` and tablet PIN `2468`. They exist only in the demo.
 
 Things to try:
 
 1. As `shift`, tap a few TVs and switch their input. Then press **Undo**.
 2. Tap **Select all**, then **Turn off**. It asks first, because the **Big Four** group's sound can feed the building's speakers.
 3. As `staff`, try to change a TV outside the dining room.
-4. As `admin`, open **Setup**, tap a TV, and use **Practice** to unplug it. Then try to change it.
 
 To open it on a phone on the same Wi-Fi, run `npm run demo -- --lan` and use the address it prints. To preview channel picking, which comes after launch, run `npm run demo -- --channels`.
 
@@ -341,7 +341,7 @@ Certificates, the Cloudflare token and the key that protects two-step secrets, T
 - `src/server/engine.ts`: checks every command, sends it, tracks what each device reports, and handles undo
 - `src/server/presets.ts`: presets across TVs and speakers, and undoing both
 - `src/server/schedules.ts`: when schedules run, special days and time zones
-- `src/server/devices.ts`: the small interface each device driver implements, and the simulator
+- `src/server/devices.ts`: the small interface each device driver implements, and the pretend devices for the demo and tests
 - `src/server/drivers/`: real TVs. `lan.ts` does the waking, waiting and checking for every brand, and each brand has one file for its protocol. `find.ts` looks for TVs on the network. `infrared.ts` holds the infrared codes and the Global Caché sender
 - `src/server/discover.ts`: searching the building's network, shared by TVs and speakers
 - `src/server/audio`: speakers. `engine.ts` checks and queues commands, with one driver file per maker

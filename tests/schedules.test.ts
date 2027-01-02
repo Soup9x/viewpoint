@@ -135,10 +135,10 @@ test('closing also tells infrared TVs that only seem to be off', async () => {
   await b.apply([{ screenId: 'bar-4', power: false }]);
   await t.engine.idle();
   // The real TV is on, which infrared can't tell us.
-  t.engine.sim.pressRemotePower('bar-4-tv');
+  t.sim.pressRemotePower('bar-4-tv');
   await add({});
   await tickAt(at('2027-01-08', '23:00'));
-  expect(t.engine.sim['tvs'].get('bar-4-tv')!.power).toBe(false);
+  expect(t.sim['tvs'].get('bar-4-tv')!.power).toBe(false);
 });
 
 test('only people who cover the whole building can set schedules', async () => {

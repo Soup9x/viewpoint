@@ -35,8 +35,8 @@ test('channels are neither shown nor accepted', async () => {
 
 test('no box is ever contacted, not even by presets or polling', async () => {
   const contacted: string[] = [];
-  const reach = t.engine.sim['reach'].bind(t.engine.sim);
-  t.engine.sim['reach'] = (id, control) => {
+  const reach = t.sim['reach'].bind(t.sim);
+  t.sim['reach'] = (id, control) => {
     contacted.push(id);
     return reach(id, control);
   };

@@ -86,7 +86,7 @@ const MIGRATIONS = [
     address TEXT NOT NULL, ref TEXT NOT NULL, sort INTEGER NOT NULL
   ) STRICT;
   `,
-  // Real TVs on the network. A TV without a row here is simulated.
+  // Real TVs on the network. A TV without a row in this table or the next isn't connected.
   `
   CREATE TABLE tv_links (
     tv_id TEXT PRIMARY KEY REFERENCES tvs(id) ON DELETE CASCADE,

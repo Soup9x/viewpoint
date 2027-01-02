@@ -95,13 +95,13 @@ test('one shared TV can be turned off on its own, and rejoins the current source
 
 test('a silent network TV shows an error instead of a guess', async () => {
   const b = await t.as('shift');
-  t.engine.sim.setOffline('bar-1-tv', true);
+  t.sim.setOffline('bar-1-tv', true);
   await b.apply([{ screenId: 'bar-1', power: false }]);
   await t.engine.idle();
   const s = await b.screen('bar-1');
   expect(s.tvs[0]).toMatchObject({ power: true, online: false });
   expect(s.error).toContain('No answer');
-  t.engine.sim.setOffline('bar-1-tv', false);
+  t.sim.setOffline('bar-1-tv', false);
   await t.engine.poll();
   expect((await b.screen('bar-1')).error).toBeNull();
 });
@@ -117,7 +117,7 @@ test('IR devices are always marked as last sent', async () => {
 
 test('using the physical remote shows up on a TV that can report back', async () => {
   const b = await t.as('shift');
-  t.engine.sim.pressRemotePower('bar-1-tv');
+  t.sim.pressRemotePower('bar-1-tv');
   await t.engine.poll();
   expect((await b.screen('bar-1')).tvs[0]!.power).toBe(false);
 });

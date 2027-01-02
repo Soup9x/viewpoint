@@ -106,7 +106,7 @@ export class AudioEngine {
 
   /** The speakers at an address, for setup. */
   async find(kind: AudioKind, address: string): Promise<FoundSpeaker[]> {
-    if (this.simulated) return [{ ref: '1', name: 'Practice speaker' }];
+    if (this.simulated) return [{ ref: '1', name: 'Demo speaker' }];
     try {
       if (kind === 'sonos') return await this.sonos.find();
       return await (kind === 'bluos' ? findBluos(address) : findHeos(address));
@@ -126,8 +126,8 @@ export class AudioEngine {
     });
     if (this.simulated) {
       return [
-        nearby('bluos', '192.168.1.50', { ref: '', name: 'Practice Bluesound' }),
-        nearby('heos', '192.168.1.60', { ref: '1', name: 'Practice HEOS' }),
+        nearby('bluos', '192.168.1.50', { ref: '', name: 'Demo Bluesound' }),
+        nearby('heos', '192.168.1.60', { ref: '1', name: 'Demo HEOS' }),
       ];
     }
     const [bluos, heos] = await Promise.all([

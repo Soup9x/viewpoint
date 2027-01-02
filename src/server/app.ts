@@ -26,6 +26,7 @@ import {
   type PresetSound,
   type PlanPicture,
   type SessionInfo,
+  type SampleLeft,
   type TabletRow,
   type TvLinkRow,
   type UserRow,
@@ -59,6 +60,7 @@ import { UserError } from './errors.ts';
 import { Limiter } from './limiter.ts';
 import { Presets } from './presets.ts';
 import { scheduleRoutes, Schedules } from './schedules.ts';
+import { firstRoom, removeSample, sampleLeft } from './seed.ts';
 import { Monitor } from './monitor.ts';
 import { ServerLog } from './server-log.ts';
 import type { Certificates } from './tls.ts';
@@ -934,13 +936,30 @@ export async function buildApp(options: AppOptions) {
     return reply.header('Content-Type', 'image/jpeg').send(Buffer.from(data, 'base64'));
   });
 
-  /** Throws away the practice bar so the real one can be drawn. People and roles stay. */
+  /** Parts of the made-up bar that older versions put in new installs, for whoever wants them gone. */
+  app.get('/api/layout/sample', async (req): Promise<SampleLeft> => {
+    ready(req, 'layout.edit');
+    if (engine.sim) return { tvs: [], presets: [] };
+    const { screens, presets } = sampleLeft(db);
+    return { tvs: screens.map((s) => s.name), presets: presets.map((p) => p.name) };
+  });
+
+  app.delete('/api/layout/sample', async (req) => {
+    const actor = ready(req, 'layout.edit');
+    if (engine.sim) throw new UserError(409, 'demo', 'The demo needs its made-up bar.');
+    removeSample(db);
+    writeLog(db, actor, 'Removed the sample bar');
+    engine.reload();
+    return { ok: true };
+  });
+
+  /** Throws away the whole floor plan so a new one can be drawn. People and roles stay. */
   app.post('/api/layout/clear', async (req) => {
     const actor = ready(req, 'layout.edit');
     tx(db, () => {
       db.exec('DELETE FROM presets; DELETE FROM fixtures; DELETE FROM screens; DELETE FROM areas;');
       savePicture(null);
-      db.prepare('INSERT INTO areas VALUES (?, ?, 0, 0, ?, ?)').run(newId('a'), 'Main bar', PLAN.w, PLAN.h);
+      firstRoom(db);
     });
     writeLog(db, actor, 'Cleared the floor plan and all TVs');
     engine.reload();
@@ -1096,7 +1115,7 @@ export async function buildApp(options: AppOptions) {
 
   const localHost = (what: string) => z.string().trim().refine(isLocalAddress, `Enter the ${what}'s address on your network, such as 192.168.1.50.`);
   const needNetwork = () => {
-    if (!engine.network) throw new UserError(409, 'demo', 'The demo only has pretend TVs. Install Viewpoint to connect real ones.');
+    if (!engine.network) throw new UserError(409, 'demo', 'The demo only has made-up TVs. Install Viewpoint to connect real ones.');
     return engine.network;
   };
   const needTv = (tvId: string) => {
@@ -1227,17 +1246,19 @@ export async function buildApp(options: AppOptions) {
     openScreens: () => streams.size,
   });
 
-  // ---- Practice tools: only affect the simulated devices ----
+  // ---- Trouble on purpose, for tests: exists only where every device is pretend ----
 
-  app.post<{ Params: { id: string } }>('/api/simulate/:id', async (req) => {
-    ready(req, 'layout.edit');
-    const body = parse(z.object({ action: z.enum(['offline', 'online', 'remote-power']) }), req.body);
-    if (!engine.isSimulated(req.params.id)) throw new UserError(404, 'not_found', 'Practice only works on pretend TVs.');
-    if (body.action === 'remote-power') engine.sim.pressRemotePower(req.params.id);
-    else engine.sim.setOffline(req.params.id, body.action === 'offline');
-    await engine.poll();
-    return { ok: true };
-  });
+  const { sim } = engine;
+  if (sim) {
+    app.post<{ Params: { id: string } }>('/api/simulate/:id', async (req) => {
+      ready(req, 'layout.edit');
+      const { action } = parse(z.object({ action: z.enum(['offline', 'online', 'remote-power']) }), req.body);
+      if (action === 'remote-power') sim.pressRemotePower(req.params.id);
+      else sim.setOffline(req.params.id, action === 'offline');
+      await engine.poll();
+      return { ok: true };
+    });
+  }
 
   // ---- The web app itself ----
 
