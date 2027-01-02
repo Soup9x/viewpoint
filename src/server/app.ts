@@ -956,6 +956,8 @@ export async function buildApp(options: AppOptions) {
           .min(1, 'Keep at least one area.')
           .max(50),
         screens: z.array(z.object({ id, areaId: id, x: coord, y: coord })).max(200),
+        /** TVs to take away, along with their inputs and connections. One that's already gone is fine. */
+        removedScreens: z.array(id).max(200).default([]),
         /** Left out: the drawing stays as it is. */
         fixtures: z
           .array(
@@ -987,7 +989,12 @@ export async function buildApp(options: AppOptions) {
     if (body.screens.some((s) => !areaIds.has(s.areaId))) {
       throw new UserError(400, 'invalid', 'Every TV needs to be in an area.');
     }
+    const removed: string[] = [];
     tx(db, () => {
+      for (const screenId of body.removedScreens) {
+        const row = db.prepare('DELETE FROM screens WHERE id = ? RETURNING name').get(screenId) as { name: string } | undefined;
+        if (row) removed.push(row.name);
+      }
       const upsert = db.prepare(
         `INSERT INTO areas VALUES (?, ?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET name = excluded.name, x = excluded.x, y = excluded.y, w = excluded.w, h = excluded.h`,
@@ -1009,6 +1016,7 @@ export async function buildApp(options: AppOptions) {
         db.prepare('DELETE FROM areas WHERE id = ?').run(row.id);
       }
     });
+    for (const gone of removed) writeLog(db, actor, `Removed ${gone}`);
     writeLog(db, actor, 'Edited the floor plan');
     engine.reload();
     return { ok: true };

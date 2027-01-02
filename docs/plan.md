@@ -63,7 +63,7 @@ Known gaps:
 - Two-step sign-in uses authenticator apps. Passkeys resist fake sign-in pages better, but they need a real domain name. Requesting a certificate now provides one.
 - The floor plan shows one floor. A building with several has to fit them side by side on one plan.
 - A floor plan picture has to be an image. PDFs need a screenshot first. A photo taken at an angle can be cropped and turned, but not straightened.
-- Removing a room also removes it from people limited to that room, so they need a new room under People.
+- Removing a room moves its TVs to the room around them, or the nearest one. It also removes it from people limited to that room, so they need a new room under People.
 - No scheduled backup. The installer makes a copy only before an update.
 - The shared group's input is simulated as if its TVs switch it. In reality a switch or matrix in front of them probably does.
 - The channel listings in the `--channels` preview are made up.
