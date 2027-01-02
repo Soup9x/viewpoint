@@ -30,7 +30,8 @@ import { Check, Dialog, Field, Icon, useAction, useApp } from './ui.tsx';
 type Spot = Pick<ScreenView, 'id' | 'areaId' | 'x' | 'y'>;
 /** `data` is there only for a picture that hasn't been saved yet. */
 interface Picture { url: string; shown: boolean; data?: string }
-interface Draft { areas: Area[]; fixtures: Fixture[]; screens: Spot[]; picture: Picture | null }
+/** `removed` holds the TVs to take away on save. Until then, undo brings them back. */
+interface Draft { areas: Area[]; fixtures: Fixture[]; screens: Spot[]; removed: string[]; picture: Picture | null }
 type Tool = 'room' | FixtureKind;
 interface Rect { x: number; y: number; w: number; h: number }
 type Target = { kind: 'screen' | 'area' | 'fixture'; id: string };
@@ -40,15 +41,10 @@ const clamp = (n: number, max: number, min = 0) => Math.max(min, Math.min(max, s
 const pct = (n: number, of: number) => `${(n / of) * 100}%`;
 const box = (r: { x: number; y: number; w: number; h: number }) => ({ left: pct(r.x, PLAN.w), top: pct(r.y, PLAN.h), width: pct(r.w, PLAN.w), height: pct(r.h, PLAN.h) });
 const tempId = (prefix: string) => `${prefix}_${crypto.getRandomValues(new Uint32Array(2)).join('')}`;
-/** TVs added while someone is editing still need a spot. */
-const withAll = (draft: Draft, screens: ScreenView[]): Draft => ({
-  ...draft,
-  screens: screens.map((s) => draft.screens.find((d) => d.id === s.id) ?? { id: s.id, areaId: s.areaId, x: s.x, y: s.y }),
-});
-
+const listed = (names: string[]) => new Intl.ListFormat('en').format(names);
 const toolLabel = (tool: Tool) => (tool === 'room' ? 'Room' : FIXTURES[tool].label);
 const same = (a: Draft, b: Draft) =>
-  a.picture === b.picture && JSON.stringify([a.areas, a.fixtures, a.screens]) === JSON.stringify([b.areas, b.fixtures, b.screens]);
+  a.picture === b.picture && JSON.stringify([a.areas, a.fixtures, a.screens, a.removed]) === JSON.stringify([b.areas, b.fixtures, b.screens, b.removed]);
 
 /** The room under the middle of a TV. When one room is drawn inside another, the smaller one wins. */
 function roomAt(areas: Area[], spot: { x: number; y: number }, size: { w: number; h: number }) {
@@ -58,6 +54,24 @@ function roomAt(areas: Area[], spot: { x: number; y: number }, size: { w: number
     .filter((a) => cx >= a.x && cx <= a.x + a.w && cy >= a.y && cy <= a.y + a.h)
     .sort((a, b) => a.w * a.h - b.w * b.h)[0];
 }
+
+/** The room a TV falls to when its own is gone: the one it hangs in, or else the nearest. */
+function homeFor(areas: Area[], spot: { x: number; y: number }, size: { w: number; h: number }) {
+  const cx = spot.x + size.w / 2;
+  const cy = spot.y + size.h / 2;
+  const away = (a: Area) => Math.hypot(Math.max(a.x - cx, 0, cx - a.x - a.w), Math.max(a.y - cy, 0, cy - a.y - a.h));
+  return roomAt(areas, spot, size) ?? areas.toSorted((a, b) => away(a) - away(b))[0]!;
+}
+
+/** TVs added while someone is editing still need a spot, and every TV needs a room that's still there. */
+const withAll = (draft: Draft, snapshot: Snapshot): Draft => ({
+  ...draft,
+  screens: snapshot.screens.filter((s) => !draft.removed.includes(s.id)).map((s) => {
+    const spot = draft.screens.find((d) => d.id === s.id) ?? { id: s.id, areaId: s.areaId, x: s.x, y: s.y };
+    if (draft.areas.some((a) => a.id === spot.areaId)) return spot;
+    return { ...spot, areaId: homeFor(draft.areas, spot, tileSize(s.kind, snapshot.channels)).id };
+  }),
+});
 
 /** Turns a drag into a shape. A plain tap gives the usual size, centered on the tap. */
 function drawn(tool: Tool, x1: number, y1: number, x2: number, y2: number): Rect {
@@ -103,21 +117,26 @@ export function SetupPage() {
       areas: snapshot.areas.map((a) => ({ ...a })),
       fixtures: snapshot.fixtures.map((f) => ({ ...f })),
       screens: snapshot.screens.map(({ id, areaId, x, y }) => ({ id, areaId, x, y })),
+      removed: [],
       picture: snapshot.picture && { url: pictureUrl(snapshot.picture), shown: snapshot.picture.shown },
     });
   };
-  const save = () => run(async () => {
-    const { picture, ...rest } = withAll(draft!, snapshot.screens);
-    await api('PUT', '/api/layout', { ...rest, picture: picture && { shown: picture.shown, data: picture.data } });
-    setDraft(null);
-    notify('Saved the layout.');
-  });
+  const save = () => {
+    const { picture, removed, ...rest } = withAll(draft!, snapshot);
+    const names = snapshot.screens.filter((s) => removed.includes(s.id)).map((s) => s.name);
+    if (names.length && !confirm(`Save and remove ${listed(names)} from Viewpoint? ${names.length === 1 ? 'Its' : 'Their'} inputs and connection are removed too. This can\u2019t be undone.`)) return;
+    void run(async () => {
+      await api('PUT', '/api/layout', { ...rest, removedScreens: removed, picture: picture && { shown: picture.shown, data: picture.data } });
+      setDraft(null);
+      notify('Saved the layout.');
+    });
+  };
   const usePicture = (url: string, startOver: boolean) => {
     mark();
     const picture = { url, shown: true, data: url.slice(url.indexOf(',') + 1) };
     if (startOver) {
       const room: Area = { id: tempId('a'), name: 'Main room', x: 0, y: 0, w: PLAN.w, h: PLAN.h };
-      setDraft({ areas: [room], fixtures: [], screens: withAll(draft!, snapshot.screens).screens.map((s) => ({ ...s, areaId: room.id })), picture });
+      setDraft({ ...draft!, areas: [room], fixtures: [], screens: withAll(draft!, snapshot).screens.map((s) => ({ ...s, areaId: room.id })), picture });
     } else setDraft({ ...draft!, picture });
     setPicked(null);
     setTool(null);
@@ -135,7 +154,7 @@ export function SetupPage() {
           <>
             <button type="button" disabled={before < 0} onClick={undo}><Icon name="undo" />Undo last edit</button>
             <button type="button" onClick={() => setDraft(null)}>Cancel</button>
-            <button type="button" className="primary" disabled={busy} onClick={() => void save()}>Save layout</button>
+            <button type="button" className="primary" disabled={busy} onClick={save}>Save layout</button>
           </>
         ) : (
           <>
@@ -182,7 +201,7 @@ interface EditProps {
 
 /** What you can add, and settings for whatever is selected. */
 function Tools({ draft, setDraft, picked, setPicked, mark, tool, setTool, onPicture, onAddTv }: EditProps & { draft: Draft; onPicture: () => void; onAddTv: () => void }) {
-  const { snapshot } = useApp();
+  const { snapshot, notify } = useApp();
   const copy = (from: Fixture) => {
     const id = tempId('f');
     mark();
@@ -204,8 +223,36 @@ function Tools({ draft, setDraft, picked, setPicked, mark, tool, setTool, onPict
   const area = picked?.kind === 'area' ? draft.areas.find((a) => a.id === picked.id) : undefined;
   const screen = picked?.kind === 'screen' ? snapshot.screens.find((s) => s.id === picked.id) : undefined;
   const setFixture = (patch: Partial<Fixture>) => setDraft({ ...draft, fixtures: draft.fixtures.map((f) => (f.id === fixture!.id ? { ...f, ...patch } : f)) });
-  const used = area && draft.screens.some((s) => s.areaId === area.id);
-  const roomOf = screen && draft.areas.find((a) => a.id === (draft.screens.find((s) => s.id === screen.id) ?? screen).areaId);
+  const spots = withAll(draft, snapshot).screens;
+  const roomOf = screen && draft.areas.find((a) => a.id === spots.find((s) => s.id === screen.id)?.areaId);
+  const lastRoom = area !== undefined && draft.areas.length === 1;
+  const remove = () => {
+    if (lastRoom || !(fixture || area || screen)) return;
+    mark();
+    setPicked(null);
+    if (fixture) return setDraft({ ...draft, fixtures: draft.fixtures.filter((f) => f.id !== fixture.id) });
+    if (screen) {
+      setDraft({ ...draft, removed: [...draft.removed, screen.id] });
+      return notify(`${screen.name} goes away when you save. “Undo last edit” brings it back.`);
+    }
+    const next = withAll({ ...draft, areas: draft.areas.filter((a) => a.id !== area!.id) }, snapshot);
+    setDraft(next);
+    const moved = spots.filter((s) => s.areaId === area!.id).map((s) => s.id);
+    const homes = next.areas.filter((a) => next.screens.some((s) => s.areaId === a.id && moved.includes(s.id))).map((a) => a.name);
+    if (moved.length) notify(`Removed ${area!.name}. ${moved.length === 1 ? 'Its TV is' : 'Its TVs are'} now in ${listed(homes)}.`);
+  };
+  // Listens on the whole page, because Safari doesn't focus a button when it's clicked.
+  useEffect(() => {
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if ((e.key !== 'Delete' && e.key !== 'Backspace') || e.repeat || tool || !picked) return;
+      if ((e.target as Element).closest('input, select, textarea') || document.querySelector('dialog[open]')) return;
+      e.preventDefault();
+      remove();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
+  const removeButton = <button type="button" className="danger" disabled={lastRoom} onClick={remove}>Remove</button>;
   return (
     <div className="tools">
       <div className="add-row" role="group" aria-label="Add to the floor plan">
@@ -228,15 +275,21 @@ function Tools({ draft, setDraft, picked, setPicked, mark, tool, setTool, onPict
             <input aria-label="Label" placeholder={`${FIXTURES[fixture.kind].label} label`} value={fixture.label} maxLength={40} onFocus={mark} onChange={(e) => setFixture({ label: e.target.value })} />
             <button type="button" onClick={() => { mark(); setFixture({ w: fixture.h, h: fixture.w, x: clamp(fixture.x, PLAN.w - fixture.h), y: clamp(fixture.y, PLAN.h - fixture.w) }); }}>Rotate</button>
             <button type="button" onClick={() => copy(fixture)}>Copy</button>
-            <button type="button" onClick={() => { mark(); setDraft({ ...draft, fixtures: draft.fixtures.filter((f) => f.id !== fixture.id) }); setPicked(null); }}>Remove</button>
+            {removeButton}
           </>
         ) : area ? (
           <>
             <input key={area.id} aria-label="Room name" autoFocus={area.name === NEW_ROOM} value={area.name} maxLength={40} onFocus={(e) => { mark(); if (area.name === NEW_ROOM) e.target.select(); }} onChange={(e) => setDraft({ ...draft, areas: draft.areas.map((a) => (a.id === area.id ? { ...a, name: e.target.value } : a)) })} />
-            <button type="button" disabled={used || draft.areas.length === 1} title={used ? 'Move its TVs out first' : undefined} onClick={() => { mark(); setDraft({ ...draft, areas: draft.areas.filter((a) => a.id !== area.id) }); setPicked(null); }}>Remove</button>
+            {removeButton}
+            {lastRoom && <p className="muted">The plan needs at least one room. Draw another before removing this one.</p>}
+          </>
+        ) : screen ? (
+          <>
+            <p className="muted">{screen.name} is in {roomOf?.name}. Drag it to where it hangs.</p>
+            {removeButton}
           </>
         ) : (
-          <p className="muted">{screen ? `${screen.name} is in ${roomOf?.name}. Drag it to where it hangs.` : 'Pick what to add above, or drag anything to move it. Select a room or drawing to rename, resize or remove it.'}</p>
+          <p className="muted">Pick what to add above, or drag anything to move it. Select a TV, room or drawing to remove it.</p>
         )}
       </div>
     </div>
@@ -257,7 +310,7 @@ function add(draft: Draft, tool: Tool, r: Rect, snapshot: Snapshot, id = tempId(
 
 /** After a room was drawn, moved or resized, the TVs now inside it are its own. */
 function claim(draft: Draft, areaId: string, snapshot: Snapshot): Draft {
-  const all = withAll(draft, snapshot.screens);
+  const all = withAll(draft, snapshot);
   return {
     ...all,
     screens: all.screens.map((s) => {
@@ -303,7 +356,7 @@ function Editor({ draft, setDraft, picked, setPicked, mark, tool, setTool, onOpe
       const el = e.currentTarget;
       const rect = plan.current!.getBoundingClientRect();
       const { clientX, clientY } = e;
-      const from = withAll(draft, snapshot.screens);
+      const from = withAll(draft, snapshot);
       el.setPointerCapture(e.pointerId);
       const move = (m: globalThis.PointerEvent) =>
         change(from, t, ((m.clientX - clientX) / rect.width) * PLAN.w, ((m.clientY - clientY) / rect.height) * PLAN.h);
@@ -322,10 +375,18 @@ function Editor({ draft, setDraft, picked, setPicked, mark, tool, setTool, onOpe
       e.preventDefault();
       mark();
       setPicked(t);
-      change(withAll(draft, snapshot.screens), t, step[0]!, step[1]!);
+      change(withAll(draft, snapshot), t, step[0]!, step[1]!);
     },
     onFocus: () => { if (draft) setPicked(t); },
   });
+  /** A tap on the empty floor of a room selects it, so nobody has to find its name first. */
+  const pickRoom = (e: PointerEvent<HTMLElement>) => {
+    if (!draft) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const at = { x: ((e.clientX - rect.left) / rect.width) * PLAN.w, y: ((e.clientY - rect.top) / rect.height) * PLAN.h };
+    const room = roomAt(draft.areas, at, { w: 0, h: 0 });
+    setPicked(room ? { kind: 'area', id: room.id } : null);
+  };
   /** Draws with the chosen tool, over the top of everything else. */
   const onDraw = (e: PointerEvent<HTMLElement>) => {
     e.stopPropagation();
@@ -333,7 +394,7 @@ function Editor({ draft, setDraft, picked, setPicked, mark, tool, setTool, onOpe
     const rect = plan.current!.getBoundingClientRect();
     const at = (p: { clientX: number; clientY: number }) =>
       [((p.clientX - rect.left) / rect.width) * PLAN.w, ((p.clientY - rect.top) / rect.height) * PLAN.h] as const;
-    const from = withAll(draft!, snapshot.screens);
+    const from = withAll(draft!, snapshot);
     const [x, y] = at(e);
     const id = tempId(tool === 'room' ? 'a' : 'f');
     const show = (p: globalThis.PointerEvent) => {
@@ -354,7 +415,7 @@ function Editor({ draft, setDraft, picked, setPicked, mark, tool, setTool, onOpe
 
   return (
     <div className="plan-fit">
-      <div ref={plan} className={`plan${snapshot.channels ? '' : ' small'}${draft ? ' editing' : ''}${picture ? ' pictured' : ''}`} onPointerDown={() => setPicked(null)}>
+      <div ref={plan} className={`plan${snapshot.channels ? '' : ' small'}${draft ? ' editing' : ''}${picture ? ' pictured' : ''}`} onPointerDown={pickRoom}>
         {picture && <PlanImage src={picture.url} />}
         {areas.map((a) => {
           const t: Target = { kind: 'area', id: a.id };
@@ -373,7 +434,7 @@ function Editor({ draft, setDraft, picked, setPicked, mark, tool, setTool, onOpe
             </button>
           );
         })}
-        {snapshot.screens.map((s) => {
+        {snapshot.screens.filter((s) => !draft?.removed.includes(s.id)).map((s) => {
           const spot = draft?.screens.find((d) => d.id === s.id) ?? s;
           const t: Target = { kind: 'screen', id: s.id };
           return (

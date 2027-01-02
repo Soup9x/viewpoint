@@ -61,3 +61,29 @@ test('starting with an empty floor plan removes the picture as well', async () =
   expect((await admin.state()).picture).toBeNull();
   expect(t.db.prepare("SELECT 1 FROM settings WHERE key LIKE 'planPicture%'").all()).toEqual([]);
 });
+
+test('saving the layout can remove TVs and their room together, and only for someone who may edit it', async () => {
+  const t = await start();
+  const admin = await t.as('admin');
+  const before = await admin.state();
+  const patio = before.screens.filter((s) => s.areaId === 'patio');
+  expect(patio.length).toBeGreaterThan(0);
+  const next = {
+    areas: before.areas.filter((a) => a.id !== 'patio'),
+    screens: layout(before).screens.filter((s) => s.areaId !== 'patio'),
+    removedScreens: [...patio.map((s) => s.id), 'already-gone'],
+  };
+  expect((await (await t.as('shift')).call('PUT', '/api/layout', next)).status).toBe(403);
+  expect((await admin.state()).screens).toHaveLength(before.screens.length);
+
+  // A save that fails takes nothing away.
+  expect((await admin.call('PUT', '/api/layout', { ...next, picture: { shown: true } })).body.code).toBe('stale');
+  expect((await admin.state()).screens).toHaveLength(before.screens.length);
+
+  expect((await admin.call('PUT', '/api/layout', next)).status).toBe(200);
+  const after = await admin.state();
+  expect(after.screens).toHaveLength(before.screens.length - patio.length);
+  expect(after.areas.map((a) => a.id)).not.toContain('patio');
+  const log = (await admin.call('GET', '/api/log')).body as { what: string }[];
+  expect(log.map((l) => l.what)).toContain(`Removed ${patio[0]!.name}`);
+});
