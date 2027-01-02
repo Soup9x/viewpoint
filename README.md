@@ -281,7 +281,7 @@ Open Viewpoint on a computer, choose your name, then **Server console**. Or add 
 
 - **Admins only.** Everyone else is refused by the server, whatever permissions their role has. It needs a password sign-in, not a PIN.
 - **Not in the phone app.** Phones have no link to it and are sent back to the TVs.
-- **Updates:** it can ask GitHub whether there's a newer version, only when you press the button. Installing one still happens on the server.
+- **Updates:** see what's new on GitHub and [install it from there](#update-it).
 - **Logs** are kept in the data folder, at most about 4 MB, with passwords, codes and keys taken out. Look through a downloaded log before you share it, because it can still name TVs and network addresses.
 
 ## Good to know about the installer
@@ -289,9 +289,22 @@ Open Viewpoint on a computer, choose your name, then **Server console**. Or add 
 - It uses port 8080, or the next free one up to 8099. Choose your own with `--port 9000`. With `--port 443` the address needs no number at the end.
 - It shares the server's own network, so it can wake sleeping TVs. If the server's firewall is on, allow the port, such as `sudo ufw allow 8080/tcp`.
 - Versions from before January 2027 started with a made-up bar. To clear what's left of it, open **Setup** and choose **Remove it** under **Remove the sample bar**. Anything you added, changed or connected stays.
-- To update, run a newer installer. Data is backed up first, and if the new version doesn't start, the old one comes back.
+- To update, [use the Updates page](#update-it) or run a newer installer.
+- So that admins can update from the app, it adds a small service to the server, `viewpoint-update`. `--app-updates off` leaves it out, and `--app-updates on` brings it back.
 - `--uninstall` removes the app and keeps its data, which lives in the Docker volume `viewpoint-data`.
 - `docker logs viewpoint` shows what it's doing, including the setup code until setup is finished.
+
+### Update it
+
+On a computer, open the **server console**, then **Updates**:
+
+1. Press **Check now**. Viewpoint asks GitHub for the newest version only when you press it, and lists what changed.
+2. Choose **Install** and enter your password. It takes a few minutes. Near the end, nobody can control the TVs for a moment while Viewpoint restarts.
+3. The page shows each step and comes back by itself. **History** keeps who installed what, with the log.
+
+Data is backed up first, and if the new version doesn't start, the old one comes back. A copy installed before this page existed has to be updated once in a terminal. The page shows the commands.
+
+Whatever is on the `main` branch here is what gets installed, so anyone who can change `main` can change what runs on your server. The app itself has no rights on the server. It only leaves a note with the version you chose, and the service outside it accepts nothing but a newer version from `main`.
 
 ### Make the installer
 
@@ -351,6 +364,7 @@ Certificates, the Cloudflare token and the key that protects two-step secrets, T
 - `src/server/tls.ts`: the certificates, and sending plain connections to HTTPS
 - `src/server/trusted.ts`: the public certificate for a real domain name. `acme.ts` talks to Let's Encrypt and `cloudflare.ts` adds the DNS record
 - `src/server/app.ts`: the web API and the live update stream
+- `src/server/updater.ts`: asks for an update and follows it. The part that installs it runs outside the app and is written out by `deploy/install.sh`
 - `src/server/console.ts`, `monitor.ts` and `server-log.ts`: the server console's routes, measurements and log
 - `src/web`: the React app. Colors, fonts and logos in `styles.css` and `public` follow the Havron brand guide v1.0. `src/web/console` is the server console, a separate page that staff never load
 
