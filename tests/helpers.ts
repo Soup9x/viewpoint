@@ -6,18 +6,19 @@ import { openDb } from '../src/server/db.ts';
 import { Simulator } from '../src/server/devices.ts';
 import type { TvNetwork } from '../src/server/drivers/index.ts';
 import { Engine } from '../src/server/engine.ts';
+import type { Monitor } from '../src/server/monitor.ts';
 import { DEMO_PASSWORD, seedDemo } from '../src/server/seed.ts';
 import { Vault } from '../src/server/vault.ts';
 import type { ScreenView, Snapshot } from '../src/shared/types.ts';
 
-export async function start(delay = 0, channels = true, demo = true, network: TvNetwork | null = null, vault = new Vault(randomBytes(32))) {
+export async function start(delay = 0, channels = true, demo = true, network: TvNetwork | null = null, vault = new Vault(randomBytes(32)), watch?: (engine: Engine) => Monitor) {
   const db = openDb(':memory:');
   if (demo) await seedDemo(db, new Auth(db));
   else seedRoles(db);
   // As in `main.ts`: pretend devices in the demo, and never beside real ones.
   const engine = new Engine(db, demo && !network ? new Simulator(delay) : null, { channels, network, vault });
   const audio = new AudioEngine(db);
-  const { app, setupCode, schedules } = await buildApp({ db, engine, audio, demo });
+  const { app, setupCode, schedules } = await buildApp({ db, engine, audio, demo, ...(watch && { monitor: watch(engine) }) });
 
   /** A browser: keeps its cookies between requests. */
   const browser = (extra: Record<string, string> = {}) => {

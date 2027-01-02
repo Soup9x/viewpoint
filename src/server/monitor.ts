@@ -7,6 +7,7 @@ import type { Actor } from './auth.ts';
 import type { Engine } from './engine.ts';
 import { UserError } from './errors.ts';
 import type { ServerLog } from './server-log.ts';
+import { Updater } from './updater.ts';
 
 const EVERY = 30_000;
 const DAY = 24 * 3600_000;
@@ -48,6 +49,9 @@ export interface MonitorOptions {
 export class Monitor {
   readonly startedAt = Date.now();
   readonly build: Build;
+  /** What GitHub said last. Only this can be installed, so nobody installs something they weren't shown. */
+  found: UpdateCheck | null = null;
+  readonly updater: Updater;
   private options: MonitorOptions;
   private history: UsageSample[] = [];
   private lastCpu = this.cpuTimes();
@@ -56,6 +60,7 @@ export class Monitor {
 
   constructor(options: MonitorOptions) {
     this.options = options;
+    this.updater = new Updater(options.dataDir);
     this.build = readBuild(options.root ?? join(import.meta.dirname, '..', '..'));
     this.timer = setInterval(() => this.tick(), EVERY);
     this.timer.unref();
@@ -188,32 +193,53 @@ export class Monitor {
         return s ? [{ name, at: s.mtimeMs, size: s.size }] : [];
       })
       .sort((a, b) => b.at - a.at);
-    return { ...this.build, startedAt: this.startedAt, backups };
+    return {
+      ...this.build,
+      startedAt: this.startedAt,
+      repo: REPO,
+      canInstall: this.build.commit !== null && this.updater.ready,
+      found: this.found,
+      runs: this.updater.runs(),
+      backups,
+    };
   }
 
   /** Asks GitHub what's new. Runs only when an admin presses the button, and sends nothing but this copy's commit. */
   async checkForUpdates(): Promise<UpdateCheck> {
     const { commit } = this.build;
     if (!commit) throw new UserError(409, 'no_build', "This copy wasn't made by the installer, so there's nothing to compare.");
-    let res: Response;
-    try {
-      res = await (this.options.fetch ?? fetch)(`https://api.github.com/repos/${REPO}/compare/${commit}...main`, {
-        headers: { accept: 'application/vnd.github+json', 'user-agent': 'viewpoint' },
-        signal: AbortSignal.timeout(10_000),
-      });
-    } catch (err) {
-      this.options.log.add('warning', "Couldn't reach GitHub to check for updates", err);
-      throw new UserError(502, 'offline', "Couldn't reach GitHub. Check that the server has internet access.");
-    }
+    const ask = async (path: string, accept = 'application/vnd.github+json') => {
+      try {
+        return await (this.options.fetch ?? fetch)(`https://api.github.com/repos/${REPO}/${path}`, {
+          headers: { accept, 'user-agent': 'viewpoint' },
+          signal: AbortSignal.timeout(10_000),
+        });
+      } catch (err) {
+        this.options.log.add('warning', "Couldn't reach GitHub to check for updates", err);
+        throw new UserError(502, 'offline', "Couldn't reach GitHub. Check that the server has internet access.");
+      }
+    };
+    // Main can move at any moment. Naming the commit keeps the list of changes and what gets installed the same.
+    const main = await ask('commits/main', 'application/vnd.github.sha');
+    const newest = main.ok ? (await main.text()).trim() : '';
+    if (!/^[0-9a-f]{40}$/.test(newest)) throw new UserError(502, 'refused', `GitHub didn't answer the question (${main.status}). Try again later.`);
+    const res = await ask(`compare/${commit}...${newest}`);
     if (res.status === 404) throw new UserError(502, 'unknown', "GitHub doesn't have this version, so it can't be compared.");
     if (!res.ok) throw new UserError(502, 'refused', `GitHub didn't answer the question (${res.status}). Try again later.`);
-    const body = (await res.json().catch(() => null)) as { ahead_by?: unknown; commits?: { commit?: { message?: unknown; committer?: { date?: unknown } } }[] } | null;
+    const body = (await res.json().catch(() => null)) as { status?: unknown; ahead_by?: unknown; commits?: { commit?: { message?: unknown; committer?: { date?: unknown } } }[] } | null;
     if (typeof body?.ahead_by !== 'number' || !Array.isArray(body.commits)) throw new UserError(502, 'refused', "GitHub's answer didn't make sense. Try again later.");
     const changes = body.commits
       .map((c) => ({ title: String(c.commit?.message ?? '').split('\n')[0]!.slice(0, 120), at: Date.parse(String(c.commit?.committer?.date)) || 0 }))
       .filter((c) => c.title && !c.title.startsWith('Merge '));
     // Merges only join work together, so they aren't counted. GitHub leaves some out of a very long list.
     const complete = body.commits.length === body.ahead_by && changes.length > 0;
-    return { at: Date.now(), behind: complete ? changes.length : body.ahead_by, changes: changes.slice(-20).reverse() };
+    this.found = {
+      at: Date.now(),
+      commit: newest,
+      apart: body.status === 'diverged',
+      behind: complete ? changes.length : body.ahead_by,
+      changes: changes.slice(-20).reverse(),
+    };
+    return this.found;
   }
 }

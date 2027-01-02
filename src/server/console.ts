@@ -19,10 +19,12 @@ interface ConsoleOptions {
   /** Throws unless this is an admin signed in with a password. */
   guard: (req: FastifyRequest) => void;
   openScreens: () => number;
+  /** Checks the password again, then writes who did it in the activity log. */
+  confirmed: (req: FastifyRequest, what: string) => Promise<string>;
 }
 
-/** The server console. Every route is only for admins, and nothing here can change a TV. */
-export function consoleRoutes(app: FastifyInstance, { monitor, log, guard, openScreens }: ConsoleOptions) {
+/** The server console. Every route is only for admins, and nothing here can change a TV. Installing an update restarts Viewpoint. */
+export function consoleRoutes(app: FastifyInstance, { monitor, log, guard, openScreens, confirmed }: ConsoleOptions) {
   const check = (req: FastifyRequest) => {
     guard(req);
     if (isPhone(req)) throw new UserError(403, 'computer_only', 'The server console opens on a computer, not a phone.');
@@ -67,5 +69,21 @@ export function consoleRoutes(app: FastifyInstance, { monitor, log, guard, openS
   app.post('/api/console/updates/check', async (req) => {
     check(req);
     return monitor.checkForUpdates();
+  });
+
+  /** Replaces the software on the server, so it takes the password again and only the version the admin was shown. */
+  app.post<{ Body: { commit?: unknown } }>('/api/console/updates/install', async (req) => {
+    check(req);
+    const { found, build, updater } = monitor;
+    if (!build.commit || !found || found.behind === 0 || found.commit !== req.body?.commit) {
+      throw new UserError(409, 'check_first', 'Check for updates again, then install.');
+    }
+    if (found.apart) throw new UserError(409, 'apart', "This server has changes that aren't on main, so it can't be updated from here.");
+    updater.check();
+    const to = found.commit;
+    const name = await confirmed(req, `Started an update to ${to.slice(0, 7)}`);
+    updater.start(name, build.commit, to);
+    log.add('info', `Update to ${to.slice(0, 7)} asked for from the Updates page`);
+    return { ok: true };
   });
 }

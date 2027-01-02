@@ -1252,6 +1252,12 @@ export async function buildApp(options: AppOptions) {
       withPassword(actor);
     },
     openScreens: () => streams.size,
+    confirmed: async (req, what) => {
+      const actor = ready(req);
+      await confirmPassword(actor, parse(z.object({ password: z.string().max(200) }), req.body).password);
+      writeLog(db, actor, what);
+      return actor.name;
+    },
   });
 
   // ---- Trouble on purpose, for tests: exists only where every device is pretend ----

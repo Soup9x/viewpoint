@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
-import type { LogLevel, Overview, Problem, ServerLogEntry, UpdateCheck, Updates } from '../../shared/console.ts';
+import type { LogLevel, Overview, Problem, ServerLogEntry } from '../../shared/console.ts';
 import type { SessionInfo } from '../../shared/types.ts';
 import { ApiError, api } from '../api.ts';
 import { ForcedPassword, ForcedTwoStep, SignIn } from '../SignIn.tsx';
 import { Icon, useAction } from '../ui.tsx';
 import { Chart } from './Chart.tsx';
 import { bytes, exactly, lasting, percent, when } from './format.ts';
+import { UpdatesPage } from './Updates.tsx';
 
 const PAGES = { overview: 'Overview', errors: 'Errors', logs: 'Logs', updates: 'Updates' } as const;
 type Page = keyof typeof PAGES;
@@ -43,7 +44,7 @@ export function Console() {
 }
 
 /** Loads something, and keeps showing the last answer when the server stops replying. */
-function useServer<T>(url: string, onSignedOut: () => void, every?: number) {
+export function useServer<T>(url: string, onSignedOut: () => void, every?: number) {
   const [data, setData] = useState<{ url: string; value: T } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [tries, setTries] = useState(0);
@@ -68,7 +69,7 @@ function useServer<T>(url: string, onSignedOut: () => void, every?: number) {
   return { data: data?.value ?? null, stale: data !== null && data.url !== url, error, reload: () => setTries((n) => n + 1) };
 }
 
-const Trouble = ({ error, old }: { error: string | null; old: boolean }) =>
+export const Trouble = ({ error, old }: { error: string | null; old: boolean }) =>
   error && <p className="notice error-level" role="alert"><Icon name="alert" /><span><b>{error}</b>{old && ' What you see below may be out of date.'}</span></p>;
 
 function Shell({ name, siteName, signOut, refresh }: { name: string; siteName: string; signOut: () => void; refresh: () => void }) {
@@ -245,62 +246,6 @@ function Logs({ onSignedOut }: { onSignedOut: () => void }) {
       </ol>
       {note}
       {more && <button type="button" disabled={busy} onClick={() => void showOlder()}>Show older</button>}
-    </>
-  );
-}
-
-function UpdatesPage({ onSignedOut }: { onSignedOut: () => void }) {
-  const { data, error } = useServer<Updates>('/api/console/updates', onSignedOut);
-  const [found, setFound] = useState<UpdateCheck | null>(null);
-  const { busy, note, run } = useAction();
-  if (!data) return <><h1>Updates</h1><Trouble error={error} old={false} /></>;
-  return (
-    <>
-      <h1>Updates</h1>
-      <Trouble error={error} old />
-      <section className="panel stack">
-        <h2>This version</h2>
-        <p className="big-value">{data.version}</p>
-        <p className="muted">{data.builtAt ? `Made ${when(data.builtAt)}. ` : 'Run straight from the code, not made by the installer. '}Started {when(data.startedAt)}.</p>
-        {data.commit && (
-          <>
-            <div className="check-row">
-              <button type="button" className="primary" disabled={busy} onClick={() => void run(() => api<UpdateCheck>('POST', '/api/console/updates/check').then(setFound))}>{busy ? 'Checking' : 'Check for updates'}</button>
-              <span className="muted">Asks GitHub, only when you press it. Nothing about your business is sent.</span>
-            </div>
-            {note}
-          </>
-        )}
-        {found && (found.behind === 0
-          ? <p className="notice good-level" role="status"><Icon name="check" /><span><b>You have the newest version.</b> Checked {when(found.at)}.</span></p>
-          : (
-            <div role="status" className="stack">
-              <p className="notice warning-level"><Icon name="alert" /><span><b>A newer version is available.</b> It has {found.behind} {found.behind === 1 ? 'change' : 'changes'} this server doesn’t. Checked {when(found.at)}.</span></p>
-              {found.changes.length > 0 && <><h3>What’s new</h3><ul className="changes">{found.changes.map((c, i) => <li key={i}><span>{c.title}</span><time className="muted">{c.at ? when(c.at) : ''}</time></li>)}</ul></>}
-            </div>
-          ))}
-      </section>
-      <section className="panel stack">
-        <h2>How to update</h2>
-        <p>Updates are installed on the server, not from this page.</p>
-        <ol className="steps">
-          <li>Get the newer <code>viewpoint-install.sh</code>, or make it with <code>npm run package</code>.</li>
-          <li>Copy it to the server and run <code>bash viewpoint-install.sh</code>.</li>
-          <li>It backs up your data first. If the new version doesn’t start, the old one comes back.</li>
-        </ol>
-      </section>
-      <section className="panel stack">
-        <h2>Backups on this server</h2>
-        <p className="muted">Made before each update. The newest five are kept. They are on the same server, so they don’t help if its disk fails.</p>
-        {data.backups.length === 0
-          ? <p>None yet. The first one is made the next time you update.</p>
-          : (
-            <table>
-              <thead><tr><th>Made</th><th>Size</th><th>File</th></tr></thead>
-              <tbody>{data.backups.map((b) => <tr key={b.name}><td>{when(b.at)}</td><td>{bytes(b.size)}</td><td className="muted">{b.name}</td></tr>)}</tbody>
-            </table>
-          )}
-      </section>
     </>
   );
 }
